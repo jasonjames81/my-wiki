@@ -22,3 +22,4 @@ pnpm-debug.log*
 
 # local-only editing/voice notes (not for the public repo)
 EDITING.md
+.research/
