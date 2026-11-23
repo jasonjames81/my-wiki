@@ -2,13 +2,12 @@ from __future__ import annotations
 
 import argparse
 import re
-import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
 
-
-MD_LINK_RE = re.compile(r"\]\((https?://[^)\s]+)\)")
+# URL may contain balanced parentheses, e.g. DOIs like 10.1016/s2215-0366(17)30159-1
+MD_LINK_RE = re.compile(r"\]\((https?://(?:[^()\s]|\([^()\s]*\))+)\)")
 
 
 def _get(url: str, timeout: float) -> int:
@@ -22,7 +21,9 @@ def _get(url: str, timeout: float) -> int:
             return int(getattr(resp, "status", resp.getcode()))
     except urllib.error.HTTPError as e:
         return int(e.code)
-    except urllib.error.URLError:
+    except urllib.error.URLError as e:
+        if isinstance(e.reason, TimeoutError):
+            return -1
         return 0
     except TimeoutError:
         return -1

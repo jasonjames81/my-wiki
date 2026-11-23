@@ -125,12 +125,12 @@ def load_ledger(path: Path) -> list[dict]:
         if not isinstance(critique, list) or not all(isinstance(x, str) for x in critique):
             errors.append(f"{prefix}: critique must be a list of strings")
 
-        if status == "VERIFIED":
+        if status in {"VERIFIED", "CONTESTED"}:
             if verified_in == "none":
-                errors.append(f"{prefix}: VERIFIED requires verified_in != 'none'")
+                errors.append(f"{prefix}: {status} requires verified_in != 'none'")
             rc = row.get("retraction_check")
             if not isinstance(rc, str) or rc.strip() == "":
-                errors.append(f"{prefix}: VERIFIED requires non-empty retraction_check")
+                errors.append(f"{prefix}: {status} requires non-empty retraction_check")
         if status == "PARTIAL":
             missing = row.get("missing")
             if not isinstance(missing, str) or missing.strip() == "":

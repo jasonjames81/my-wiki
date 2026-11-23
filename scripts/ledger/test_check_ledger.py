@@ -4,15 +4,14 @@ from pathlib import Path
 
 import pytest
 
+from scripts.ledger import check_links as check_links_mod
 from scripts.ledger.check_ledger import (
     LedgerError,
-    Marker,
     check,
     load_ledger,
     partial_list,
     scan_markers,
 )
-from scripts.ledger import check_links as check_links_mod
 
 
 def row(**overrides):
@@ -209,3 +208,28 @@ def test_check_links_classifies(tmp_path, monkeypatch):
     assert "https://example.com/ok" in result["ok"]
     assert "https://example.com/dead" in result["dead"]
     assert "https://example.com/blocked" in result["blocked"]
+
+
+def test_contested_requires_primary_and_retraction_check(tmp_path):
+    bad = row(status="CONTESTED", critique=["Critic (2020) 10.1/c"], verified_in="none", retraction_check="")
+    with pytest.raises(LedgerError) as exc:
+        load_ledger(write_ledger(tmp_path, [bad]))
+    msgs = " ".join(exc.value.errors)
+    assert "verified_in" in msgs
+    assert "retraction_check" in msgs
+
+
+def test_extract_urls_keeps_parenthesised_doi(tmp_path):
+    f = tmp_path / "doc.md"
+    f.write_text("[Ribeiro (2017)](https://doi.org/10.1016/s2215-0366(17)30159-1).", encoding="utf-8")
+    assert check_links_mod.extract_urls([f]) == ["https://doi.org/10.1016/s2215-0366(17)30159-1"]
+
+
+def test_get_timeout_wrapped_in_urlerror_is_blocked(monkeypatch):
+    import urllib.error
+
+    def boom(req, timeout):
+        raise urllib.error.URLError(TimeoutError("timed out"))
+
+    monkeypatch.setattr(check_links_mod.urllib.request, "urlopen", boom)
+    assert check_links_mod._get("https://example.com", 1.0) == -1
