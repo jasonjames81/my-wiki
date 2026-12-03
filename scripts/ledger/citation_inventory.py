@@ -9,813 +9,633 @@ import tempfile
 from datetime import date
 from pathlib import Path
 
-from scripts.ledger.check_links import MD_LINK_RE
-
-# ---------------------------------------------------------------------------
-# Constants
-# ---------------------------------------------------------------------------
-
-COLUMNS = ["key", "page", "url", "claim", "status", "checked_on",
-           "method", "evidence", "first_seen", "ledger_ids"]
-
-LEDGER_MARKER_RE = re.compile(
-    r"\{/\*\s*L:\s*(.*?)\s*\*/\}"
+COLUMNS = [
+    "key", "page", "url", "claim", "status",
+    "checked_on", "method", "evidence", "first_seen", "ledger_ids",
+]
+STATUSES = {"confirmed", "unconfirmed", "unsupported", "nav"}
+METHODS = {"ledger", "source_text", "human"}
+MARKER_RE = re.compile(r"\{/\*.*?\*/\}")
+LEDGER_RE = re.compile(r"\{/\*\s*L:\s*([^}]*?)\*/\}")
+ID_RE = re.compile(r"[A-Z]+-\d+")
+ABBR_RE = re.compile(
+    r"(?<!\w)(?:U\.S\.|U\.K\.|et\ al\.|e\.g\.|i\.e\.|vs\.|Dr\.|No\.|St\.)"
 )
 
 
-def _split_ids(text: str) -> tuple[str, ...]:
-    """Split ledger-ID string on commas and whitespace, return non-empty."""
-    parts = re.split(r"[,\s]+", text.strip())
-    return tuple(p for p in parts if p)
-
-
-# Abbreviations whose trailing punctuation is NOT a sentence boundary.
-_ABBR_WORDS = frozenset({"u.s.", "u.k.", "et al.", "e.g.", "i.e.",
-                          "vs.", "dr.", "no.", "st."})
-
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-def _clean(value: str) -> str:
-    return value.replace("\t", " ").replace("\n", " ").replace("\r", " ")
-
-
-def _today(today_str: str | None) -> date:
-    if today_str:
-        return date.fromisoformat(today_str.strip())
-    return date.today()
-
-
-def _sha16(page: str, url: str, claim_raw: str) -> str:
-    raw = f"{page}\x00{url}\x00{claim_raw}"
-    h = hashlib.sha256(raw.encode("utf-8")).hexdigest()
-    return h[:16]
-
-
-# ---------------------------------------------------------------------------
-# Shared link scanner – handles nested brackets & one-level parens in targets
-# ---------------------------------------------------------------------------
-
-def _scan_links(line: str):
-    """Yield (start, end, url) for every markdown link in *line*.
-
-    Handles arbitrary nesting of ``[...]`` in link text.
-    """
-    i = 0
-    n = len(line)
+def scan_links(line: str):
+    i, n = 0, len(line)
     while i < n:
-        lb = line.find("[", i)
-        if lb == -1:
-            break
-        depth = 0
-        j = lb
+        if line[i] != "[":
+            i += 1
+            continue
+        start = i
+        is_image = start > 0 and line[start - 1] == "!"
+        # balanced [] in text
+        depth, j = 0, i
         while j < n:
-            ch = line[j]
-            if ch == "[":
+            c = line[j]
+            if c == "[":
                 depth += 1
-            elif ch == "]":
+            elif c == "]":
                 depth -= 1
                 if depth == 0:
                     break
             j += 1
-        if j >= n or depth != 0:
-            i = lb + 1
+        if j >= n or depth != 0 or j + 1 >= n or line[j + 1] != "(":
+            i += 1
             continue
-        if j + 1 >= n or line[j + 1] != "(":
-            i = lb + 1
-            continue
-        # Find matching ')', allowing one level of parens in target.
+        # balanced () in target
         k = j + 2
-        paren_depth = 0
+        pdepth = 0
         while k < n:
-            ch = line[k]
-            if ch == "(":
-                paren_depth += 1
-            elif ch == ")":
-                if paren_depth > 0:
-                    paren_depth -= 1
-                else:
-                    # Depth was already zero – this ')' closes the link URL.
+            c = line[k]
+            if c == "(":
+                pdepth += 1
+            elif c == ")":
+                if pdepth == 0:
                     break
+                pdepth -= 1
             k += 1
         if k >= n:
-            i = lb + 1
-            continue
-        url = line[j + 2:k]
-        yield (lb, k + 1, url)
-        i = k + 1
-
-
-# ---------------------------------------------------------------------------
-# Markdown-link → visible-text extraction
-# ---------------------------------------------------------------------------
-
-def _reduce_links(text: str) -> str:
-    """Replace ``[visible](url)`` with *visible*."""
-    i = 0
-    result = []
-    n = len(text)
-    while i < n:
-        lb = text.find("[", i)
-        if lb == -1:
-            result.append(text[i:])
-            break
-        result.append(text[i:lb])
-        depth = 0
-        j = lb
-        while j < n:
-            ch = text[j]
-            if ch == "[":
-                depth += 1
-            elif ch == "]":
-                depth -= 1
-                if depth == 0:
-                    break
-            j += 1
-        if j >= n or depth != 0 or j + 1 >= n or text[j + 1] != "(":
-            result.append(text[lb:j + 1] if j < n else text[lb:])
-            i = lb + 1
-            continue
-        link_text = text[lb + 1:j]
-        result.append(link_text)
-        k = j + 2
-        paren_depth = 0
-        while k < n:
-            ch = text[k]
-            if ch == "(":
-                paren_depth += 1
-            elif ch == ")":
-                if paren_depth > 0:
-                    paren_depth -= 1
-                else:
-                    break
-            k += 1
-        i = k + 1
-    return "".join(result)
-
-
-# ---------------------------------------------------------------------------
-# Sentence splitting
-# ---------------------------------------------------------------------------
-
-_SENTENCE_BOUNDARY_RE = re.compile(r"[.!?]")
-
-
-def _is_abbr_boundary(text: str, pos: int) -> bool:
-    for abbr in _ABBR_WORDS:
-        n_len = len(abbr)
-        ws = pos - n_len + 1
-        if ws < 0:
-            continue
-        if text[ws:pos + 1].lower() != abbr:
-            continue
-        if ws > 0 and text[ws - 1].isalnum():
-            continue
-        return True
-    return False
-
-
-def _mask_spans_and_map(line: str, spans: list[tuple[int, int]]):
-    """Build masked string and span_list mapping masked_idx → original idx."""
-    parts: list[str] = []
-    span_list: list[int] = []
-    last = 0
-    for s, e in spans:
-        seg = line[last:s]
-        if seg:
-            parts.append(seg)
-            span_list.extend(range(last, s))
-        parts.append("~" * (e - s))
-        span_list.extend([s] * (e - s))
-        last = e
-    rem = line[last:]
-    if rem:
-        parts.append(rem)
-        span_list.extend(range(last, len(line)))
-    # Ensure span_list covers entire masked string even when spans is empty.
-    masked_len = sum(len(p) for p in parts)
-    while len(span_list) < masked_len:
-        span_list.append(len(line) - 1)
-    return "".join(parts), span_list
-
-
-def _find_split_indices(masked: str):
-    """Return list of indices in *masked* where sentences split."""
-    matches = list(_SENTENCE_BOUNDARY_RE.finditer(masked))
-    result = []
-    for m in matches:
-        pos = m.start()
-        # Start scanning from the character AFTER the boundary char.
-        tp = m.end()
-        while tp < len(masked) and masked[tp] in "')\"'_*''""":
-            tp += 1
-        ch = masked[tp] if tp < len(masked) else ""
-        ok = tp >= len(masked) or ch == " "
-        if not ok and ch == "{":
-            rest_check = ch
-            cp = tp + 1
-            while cp < len(masked):
-                if masked[cp] == "}":
-                    break
-                rest_check += masked[cp]
-                cp += 1
-            # Check for ledger-marker pattern: { /* L:... */ }
-            if "/**/L:" in rest_check or ("/*" in rest_check and ":" in rest_check and "/" in rest_check):
-                ok = True
-        if not ok:
-            continue
-        if _is_abbr_boundary(masked, pos):
-            continue
-        result.append(pos)
-    return result
-
-
-def _build_sentence_spans(masked: str, line: str,
-                          span_list: list[int], split_indices: list[int]):
-    """Yield (orig_start, orig_end, sentence_text) for each sentence."""
-    prev_ms = 0
-    for bpos in split_indices:
-        orig_start = span_list[prev_ms] if prev_ms < len(span_list) else 0
-        orig_end = span_list[bpos] + 1 if bpos < len(span_list) else len(line)
-        sent = line[orig_start:orig_end].strip()
-        # Append trailing ledger-marker spans found right after the boundary.
-        if bpos + 1 < len(masked):
-            trail = masked[bpos + 1:]
-            sp = 0
-            while sp < len(trail) and trail[sp] == "~":
-                sp += 1
-            rest_after = trail[sp:]
-            rs = rest_after.lstrip()
-            if rs.startswith("{"):
-                cp = 0
-                while cp < len(rs) and rs[cp] != "}":
-                    cp += 1
-                if cp > 0:
-                    chunk_text = rs[:cp + 1]
-                    if "/**/L:" in chunk_text or ("/*" in chunk_text
-                                                   and ":" in chunk_text
-                                                   and "/" in chunk_text):
-                        sent = sent + " " + chunk_text.strip()
-        if sent:
-            yield (orig_start, orig_end), sent
-        prev_ms = bpos + 1
-    # Remainder
-    if prev_ms <= len(masked):
-        count = sum(1 for ii in range(prev_ms, min(prev_ms + 10000, len(masked)))
-                     if masked[ii] != "~")
-        if count > 0:
-            rs = span_list[prev_ms] if prev_ms < len(span_list) else len(line) - 1
-            re_ = rs + count
-            sent = line[rs:re_].strip()
-            if sent:
-                yield (rs, min(re_, len(line))), sent
-
-
-def split_sentences(line: str, link_spans: list[tuple[int, int]] | None = None) -> list[str]:
-    """Split *line* at [.!?] followed by optional trailing punctuation then
-    space or EOL. Never splits after known abbreviations."""
-    if link_spans is None:
-        link_spans = []
-    masked, sl = _mask_spans_and_map(line, link_spans)
-    idxs = _find_split_indices(masked)
-    result = []
-    for _, sent in _build_sentence_spans(masked, line, sl, idxs):
-        result.append(sent)
-    return result
-
-
-# ---------------------------------------------------------------------------
-# Claim normalisation
-# ---------------------------------------------------------------------------
-
-_CLAIM_MAX = 600
-
-
-def normalise_claim(text: str) -> str:
-    """Markdown links → visible text; strip MDX comments; collapse ws."""
-    t = _reduce_links(text)
-    t = re.sub(r"\{/\*.*?\*/\}", "", t, flags=re.DOTALL)
-    t = re.sub(r"\s+", " ", t).strip()
-    return t
-
-
-def _truncate_for_store(claim: str) -> str:
-    return claim[:_CLAIM_MAX]
-
-
-# ---------------------------------------------------------------------------
-# Passage extraction
-# ---------------------------------------------------------------------------
-
-def extract_passages(line: str, filename: str) -> list[tuple[str, str]]:
-    """For every markdown link in *line* return ``(sentence, url)``.
-
-    For table rows (*starts with '|'*) and ``Sources:`` lines the WHOLE
-    line is used as the passage (no sentence-splitting).
-    """
-    stripped = line.lstrip()
-    if stripped.startswith("|") or stripped.startswith("Sources:"):
-        urls = [(m.group(1), m.start(1)) for m in MD_LINK_RE.finditer(line)]
-        return [(line, url) for url, _ in urls] if urls else []
-
-    all_links = list(_scan_links(line))
-    if not all_links:
-        return []
-
-    link_spans = [(s, e) for s, e, _ in all_links]
-    masked, span_list = _mask_spans_and_map(line, link_spans)
-    split_idxs = _find_split_indices(masked)
-    sent_ranges: list[tuple[int, int]] = []
-    sent_texts: list[str] = []
-    for rng, stxt in _build_sentence_spans(masked, line, span_list, split_idxs):
-        sent_ranges.append(rng)
-        sent_texts.append(stxt)
-
-    result: list[tuple[str, str]] = []
-    for start, end, url in all_links:
-        si = 0
-        for i, (st, en) in enumerate(sent_ranges):
-            if st <= start < en:
-                si = i
-                break
-        else:
-            # Link not in any sentence — assign to last sentence (should not happen
-            # with proper span mapping; sentences cover the entire line).
-            si = len(sent_texts) - 1 if sent_texts else 0
-        result.append((sent_texts[si], url))
-
-    return result
-
-
-# ---------------------------------------------------------------------------
-# Ledger marker detection
-# ---------------------------------------------------------------------------
-
-def _find_ledger_ids(sentence: str) -> tuple[str, ...]:
-    m = LEDGER_MARKER_RE.search(sentence)
-    if m:
-        return _split_ids(m.group(1))
-    return ()
-
-
-# ---------------------------------------------------------------------------
-# File scanning
-# ---------------------------------------------------------------------------
-
-def _scan_docs(docs_dir: Path):
-    exts = {".md", ".mdx"}
-    for path in sorted(docs_dir.rglob("*")):
-        if not path.is_file() or path.suffix not in exts:
-            continue
-        try:
-            rel = path.relative_to(docs_dir).as_posix()
-        except ValueError:
-            rel = path.as_posix()
-        text = path.read_text(encoding="utf-8")
-        lines = text.splitlines()
-        i = 0
-        # Skip YAML front matter only when FIRST line of the file is '---'.
-        if i < len(lines) and lines[i].strip() == "---":
-            i = 1
-            while i < len(lines) and lines[i].strip() != "---":
-                i += 1
-            if i < len(lines):
-                i += 1
-        while i < len(lines):
-            ln = lines[i]
-            if ln.strip().startswith("```"):
-                i += 1
-                while i < len(lines) and not lines[i].strip().startswith("```"):
-                    i += 1
-                if i < len(lines):
-                    i += 1
-                continue
-            yield ln, rel
             i += 1
+            continue
+        end = k + 1
+        text = line[i + 1 : j]
+        url = line[j + 2 : k]
+        yield (start, end, text, url, is_image)
+        i = end
 
 
-# ---------------------------------------------------------------------------
-# Citation extraction
-# ---------------------------------------------------------------------------
+def _mask_line(line: str):
+    mask = list(line)
+    spans = []
+    for start, end, _text, _url, _img in scan_links(line):
+        spans.append((start, end))
+        for i in range(start, end):
+            mask[i] = "x"
+    for m in MARKER_RE.finditer(line):
+        s, e = m.start(), m.end()
+        spans.append((s, e))
+        for i in range(s, e):
+            if mask[i] != "x":
+                mask[i] = " "
+    return "".join(mask), spans
 
-def _exact_dup_check(existing: dict[str, dict[str, str]],
-                      page: str, url: str, claim: str) -> bool:
-    for row in existing.values():
-        if (row.get("page", "") == page
-                and row.get("url", "") == url
-                and row.get("claim", "") == claim):
+
+def _is_abbrev(masked: str, dot_idx: int) -> bool:
+    # check known abbreviations ending at dot_idx (inclusive of final dot)
+    for m in ABBR_RE.finditer(masked):
+        if m.end() - 1 == dot_idx:
+            # "et al." also when followed by space and year - it's in ABBR_RE already
             return True
     return False
 
 
-def extract_citations(docs_dir: Path) -> list[dict]:
-    citations: list[dict] = []
-    seen_keys: set[str] = set()
-    lines_all = list(_scan_docs(docs_dir))
-    existing_rows: dict[str, dict[str, str]] = {}
+def _sentence_spans(line: str):
+    stripped = line.lstrip()
+    if stripped.startswith("|") or stripped.startswith("Sources:"):
+        return [(0, len(line))]
+    masked, _ = _mask_line(line)
+    n = len(line)
+    closers = set(')\"\'*_\u201d\u2019')
+    spans = []
+    start = 0
+    i = 0
+    while i < n:
+        ch = masked[i]
+        if ch in ".!?":
+            if _is_abbrev(masked, i):
+                i += 1
+                continue
+            j = i + 1
+            while j < n and masked[j] in closers:
+                j += 1
+            if j >= n or masked[j] == " ":
+                spans.append((start, j))
+                start = j
+                i = j
+                continue
+        i += 1
+    if start < n or not spans:
+        spans.append((start, n))
+    # merge empty trailing? ensure coverage
+    if not spans:
+        spans = [(0, n)]
+    # fix gaps/coverage - spans should cover whole line
+    covered = []
+    cur = 0
+    for s, e in spans:
+        if s > cur:
+            # shouldn't happen, but be safe
+            covered.append((cur, s))
+        covered.append((max(s, cur), e))
+        cur = e
+    if cur < n:
+        covered.append((cur, n))
+    # normalize: remove empty except maybe not needed; keep as is
+    return [(s, e) for s, e in covered if s < e or (s == e == n)] or [(0, n)]
 
-    for idx, (line, filename) in enumerate(lines_all):
-        passages = extract_passages(line, filename)
-        for sentence, url in passages:
-            normalized = normalise_claim(sentence)
-            key = _sha16(filename, url, normalized)
-            if key in seen_keys:
+
+def _markers_in_span(line: str, s: int, e: int):
+    ids = []
+    for m in LEDGER_RE.finditer(line, s, e):
+        for mid in ID_RE.findall(m.group(1)):
+            if mid not in ids:
+                ids.append(mid)
+    # also include other marker objects? no, only L: markers count for ledger_ids
+    return ids
+
+
+def _span_ledger_ids(line: str, spans: list[tuple[int, int]]):
+    result = []
+    for idx, (s, e) in enumerate(spans):
+        ids = []
+        # markers belonging to this span
+        for m in MARKER_RE.finditer(line):
+            ms, me = m.start(), m.end()
+            owner = None
+            for j, (ss, se) in enumerate(spans):
+                if ss <= ms < se:
+                    owner = j
+                    break
+            if owner is None:
+                # marker at very end? check if starts at end of last span
+                for j, (ss, se) in enumerate(spans):
+                    if ms == se:
+                        owner = j
+                        break
+            if owner != idx:
                 continue
-            seen_keys.add(key)
-            if _exact_dup_check(existing_rows, filename, url, normalized):
+            # check reassignment: if owner == idx and only spaces/other comments between end of prev span and marker
+            # then belongs to previous span
+            if idx > 0:
+                prev_end = spans[idx - 1][1]
+                if ms >= prev_end:
+                    between = line[prev_end:ms]
+                    # remove other comments from between
+                    between_wo = MARKER_RE.sub("", between)
+                    if between_wo.strip() == "":
+                        # belongs to previous span
+                        continue
+            lm = LEDGER_RE.fullmatch(m.group(0))
+            if lm:
+                for mid in ID_RE.findall(lm.group(1)):
+                    if mid not in ids:
+                        ids.append(mid)
+        result.append(tuple(ids))
+
+    # handle markers that were reassigned to previous span - we skipped them above when owner==idx
+    # but we need to add them to prev span. Easier: do assignment pass.
+    assigned = [[] for _ in spans]
+    for m in MARKER_RE.finditer(line):
+        ms = m.start()
+        owner = None
+        for j, (ss, se) in enumerate(spans):
+            if ss <= ms < se or ms == se == len(line) and j == len(spans) - 1:
+                if ss <= ms < se:
+                    owner = j
+                    break
+        if owner is None:
+            # marker exactly at boundary - find which span it falls after
+            for j, (ss, se) in enumerate(spans):
+                if ms == se:
+                    owner = j
+                    break
+        if owner is None:
+            for j, (ss, se) in enumerate(spans):
+                if ss <= ms <= se:
+                    owner = j
+                    break
+        if owner is None:
+            continue
+        if owner > 0:
+            prev_end = spans[owner - 1][1]
+            if ms >= prev_end:
+                between = line[prev_end:ms]
+                between_wo = MARKER_RE.sub("", between)
+                if between_wo.strip() == "":
+                    owner = owner - 1
+        lm = LEDGER_RE.fullmatch(m.group(0))
+        if lm:
+            for mid in ID_RE.findall(lm.group(1)):
+                if mid not in assigned[owner]:
+                    assigned[owner].append(mid)
+    return [tuple(x) for x in assigned]
+
+
+def _claim_text(line: str, s: int, e: int) -> str:
+    chunk = line[s:e]
+    # replace links with text, remove comments
+    out = []
+    i = 0
+    n = len(chunk)
+    while i < n:
+        # comment?
+        if chunk.startswith("{/*", i):
+            m = MARKER_RE.match(chunk, i)
+            if m:
+                i = m.end()
                 continue
-            ledger_ids = _find_ledger_ids(sentence)
-            entry = {
-                "key": key, "page": filename, "url": url,
-                "claim": normalized, "ledger_ids": ledger_ids,
-            }
-            citations.append(entry)
-            existing_rows[key] = entry
+        if chunk[i] == "[":
+            # try parse link
+            # use scan_links on chunk? easier: manual
+            # find balanced []
+            depth = 0
+            j = i
+            ok = False
+            while j < n:
+                c = chunk[j]
+                if c == "[":
+                    depth += 1
+                elif c == "]":
+                    depth -= 1
+                    if depth == 0:
+                        ok = True
+                        break
+                j += 1
+            if ok and j + 1 < n and chunk[j + 1] == "(":
+                # parse target
+                k = j + 2
+                pdepth = 0
+                target_ok = False
+                while k < n:
+                    c = chunk[k]
+                    if c == "(":
+                        pdepth += 1
+                    elif c == ")":
+                        if pdepth == 0:
+                            target_ok = True
+                            break
+                        pdepth -= 1
+                    k += 1
+                if target_ok:
+                    link_text = chunk[i + 1 : j]
+                    out.append(link_text)
+                    i = k + 1
+                    continue
+        out.append(chunk[i])
+        i += 1
+    text = "".join(out)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text
+
+
+def _iter_docs(docs_dir: Path):
+    for p in sorted(docs_dir.rglob("*")):
+        if not p.is_file():
+            continue
+        if p.suffix not in {".md", ".mdx"}:
+            continue
+        yield p
+
+
+def extract_citations(docs_dir: Path) -> list[dict]:
+    citations = []
+    seen = set()
+    for path in _iter_docs(docs_dir):
+        page = path.relative_to(docs_dir).as_posix()
+        try:
+            text = path.read_text(encoding="utf-8")
+        except Exception:
+            continue
+        lines = text.splitlines()
+        i = 0
+        # front matter only when first line is ---
+        if lines and lines[0] == "---":
+            i = 1
+            while i < len(lines) and lines[i] != "---":
+                i += 1
+            i += 1 if i < len(lines) else 0
+        in_code = False
+        while i < len(lines):
+            line = lines[i]
+            stripped = line.lstrip()
+            if stripped.startswith("```"):
+                in_code = not in_code
+                i += 1
+                continue
+            if in_code:
+                i += 1
+                continue
+            spans = _sentence_spans(line)
+            span_ids = _span_ledger_ids(line, spans)
+            for idx, (s, e) in enumerate(spans):
+                # find citations in this span
+                for start, end, _text, url, is_image in scan_links(line):
+                    if not (s <= start < e):
+                        continue
+                    if is_image:
+                        continue
+                    if not (url.startswith("http://") or url.startswith("https://")):
+                        continue
+                    claim = _claim_text(line, s, e)
+                    key = hashlib.sha256(f"{page}\0{url}\0{claim}".encode("utf-8")).hexdigest()[:16]
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    citations.append({
+                        "key": key,
+                        "page": page,
+                        "url": url,
+                        "claim": claim,
+                        "ledger_ids": span_ids[idx],
+                    })
+            i += 1
     return citations
 
 
-# ---------------------------------------------------------------------------
-# Inventory I/O
-# ---------------------------------------------------------------------------
+def _atomic_write(path: Path, text: str):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".tmp-", suffix=".tsv")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    finally:
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
 
-def read_inventory(path: Path) -> list[dict[str, str]]:
+
+def read_inventory(path: Path) -> list[dict]:
     if not path.exists():
         return []
     text = path.read_text(encoding="utf-8")
+    if text == "":
+        raise SystemExit(f"empty inventory: {path}")
     lines = text.splitlines()
     if not lines:
-        return []
+        raise SystemExit(f"empty inventory: {path}")
     header = lines[0].split("\t")
     if header != COLUMNS:
-        raise SystemExit(f"invalid inventory columns: {header}")
-    rows: list[dict[str, str]] = []
-    for ln in lines[1:]:
-        if not ln:
-            continue
-        parts = ln.split("\t")
+        raise SystemExit(f"bad inventory header in {path}: {header}")
+    rows = []
+    for n, line in enumerate(lines[1:], start=2):
+        parts = line.split("\t")
         if len(parts) != len(COLUMNS):
-            continue
-        rows.append(dict(zip(COLUMNS, parts)))
+            raise SystemExit(f"bad row field count in {path}:{n}: {len(parts)}")
+        row = dict(zip(COLUMNS, parts))
+        row["ledger_ids"] = tuple(x for x in row["ledger_ids"].split(",") if x)
+        rows.append(row)
     return rows
 
 
-def _atomic_write(path: Path, content: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(
-        "w", encoding="utf-8", dir=str(path.parent),
-        delete=False, newline="\n",
-    ) as f:
-        f.write(content)
-        tmp_path = Path(f.name)
-    os.replace(tmp_path, path)
+def write_inventory(path: Path, rows: list[dict]):
+    rows = sorted(rows, key=lambda r: (r["page"], r["url"], r["key"]))
+    out = ["\t".join(COLUMNS)]
+    for r in rows:
+        vals = []
+        for c in COLUMNS:
+            v = r.get(c, "")
+            if c == "claim":
+                v = str(v)[:600]
+            elif c == "ledger_ids":
+                if isinstance(v, (tuple, list)):
+                    v = ",".join(v)
+                else:
+                    v = str(v)
+            else:
+                v = str(v)
+            v = v.replace("\t", " ").replace("\n", " ").replace("\r", " ")
+            vals.append(v)
+        out.append("\t".join(vals))
+    _atomic_write(path, "\n".join(out) + "\n")
 
 
-def write_inventory(path: Path, rows: list[dict[str, str]]) -> None:
-    sorted_rows = sorted(rows, key=lambda r: (
-        r.get("page", ""), r.get("url", ""), r.get("key", "")
-    ))
-    hdr = "\t".join(COLUMNS) + "\n"
-    body = "".join(
-        "\t".join(_clean(str(r.get(c, ""))) for c in COLUMNS) + "\n"
-        for r in sorted_rows
-    )
-    _atomic_write(path, hdr + body)
+def _load_ledger_ids(path: str | None) -> set[str] | None:
+    if not path:
+        return None
+    p = Path(path)
+    if not p.exists():
+        return set()
+    ids = set()
+    for line in p.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line:
+            ids.add(line)
+    return ids
 
 
-# ---------------------------------------------------------------------------
-# CLI commands
-# ---------------------------------------------------------------------------
+def cmd_update(args) -> int:
+    inv = Path(args.inventory)
+    docs = Path(args.docs)
+    today = args.today or date.today().isoformat()
+    ledger_ids = _load_ledger_ids(args.ledger_ids)
+    current = extract_citations(docs)
+    if not current:
+        print("no citations found", file=sys.stderr)
+        return 2
 
-def cmd_update(args: argparse.Namespace) -> int:
-    inv_path = Path(args.inventory)
-    docs_dir = Path(args.docs)
-
-    led_set: set[str] = set()
-    if args.ledger_ids:
-        led_path = Path(args.ledger_ids)
-        if led_path.exists():
-            for ln in led_path.read_text(encoding="utf-8").splitlines():
-                s = ln.strip()
-                if s:
-                    led_set.add(s)
-
-    existing = read_inventory(inv_path)
-    by_key: dict[str, dict[str, str]] = {r["key"]: dict(r) for r in existing}
-
-    current = extract_citations(docs_dir)
-    current_keys: set[str] = {c["key"] for c in current}
-    all_keys = set(by_key.keys()) | current_keys
-
-    removed_path = Path(inv_path.parent / "citation-inventory.removed.tsv")
-    old_removed: dict[str, dict[str, str]] = {}
+    existing_rows = []
+    removed_rows = []
+    removed_path = Path(str(inv) + ".removed.tsv")
+    if inv.exists():
+        existing_rows = read_inventory(inv)
     if removed_path.exists():
-        old_removed = {r["key"]: dict(r) for r in read_inventory(removed_path)}
+        removed_rows = read_inventory(removed_path)
 
-    restored_keys: set[str] = set()
-    for ck in current_keys:
-        if ck in old_removed:
-            restored_keys.add(ck)
+    by_key = {r["key"]: r for r in existing_rows}
+    removed_by_key = {r["key"]: r for r in removed_rows}
 
-    new_rows: list[dict[str, str]] = []
-    removed_rows_out: list[dict[str, str]] = []
-    today_iso = _today(args.today).isoformat()
+    current_keys = {c["key"] for c in current}
+    out_rows = []
+    counts = {"confirmed": 0, "unconfirmed": 0, "unsupported": 0, "nav": 0}
 
-    for k in sorted(all_keys):
-        # Determine source data for this key
-        source_cit = None  # Current extraction data
-        if k in current_keys:
-            source_cit = next(c for c in current if c["key"] == k)
-
-        is_restored = k in restored_keys
-        has_prev = k in by_key
-        has_old_removed = k in old_removed
-
-        # Determine status/method/evidence based on source type
-        if is_restored:
-            # Restored from removed — bring back metadata
-            prev = by_key.get(k) or old_removed.pop(k, {})
-            old_status = prev.get("status", "unconfirmed")
-            old_method = prev.get("method", "")
-            rid_old = ()
-            if old_method.startswith("ledger "):
-                rid_old = tuple(old_method[len("ledger "):].split(","))
-            has_valid = (old_method.startswith("ledger ")
-                         and rid_old
-                         and all(v in led_set for v in rid_old))
-            if has_valid:
-                status, method, evidence, checked_on = "confirmed", "ledger", \
-                    "ledger " + ",".join(sorted(rid_old)), today_iso
-            elif rid_old:
-                status, method, evidence, checked_on = "unconfirmed", "", "", ""
-            else:
-                status, method, evidence, checked_on = old_status, "", "", ""
-            page = prev.get("page", "")
-            url = prev.get("url", "")
-            claim = prev.get("claim", "")
-            first_seen = prev.get("first_seen", "")
-        elif source_cit is not None:
-            # Currently extracted (new or unchanged)
-            rid = source_cit["ledger_ids"]
-            prev = by_key.get(k)
-            had_ledger_conf = False
-            if prev:
-                pm = prev.get("method", "")
-                pe = prev.get("evidence", "")
-                pl = prev.get("ledger_ids", "")
-                if pm == "ledger" and (pl or pe.startswith("ledger ")):
-                    had_ledger_conf = True
-            if rid and all(v in led_set for v in rid):
-                status, method, evidence, checked_on = "confirmed", "ledger", \
-                    "ledger " + ",".join(sorted(rid)), today_iso
-            elif had_ledger_conf and rid and not all(v in led_set for v in rid):
-                # Previously ledger-confirmed but IDs no longer valid
-                status, method, evidence, checked_on = "unconfirmed", "", "", ""
-            elif prev is not None:
-                # Existing entry — preserve its status unless we have a
-                # compelling reason to change it.
-                status = prev.get("status", "unconfirmed")
-                method = prev.get("method", "")
-                evidence = prev.get("evidence", "")
-                checked_on = prev.get("checked_on", "")
-                if rid and all(v in led_set for v in rid):
-                    method = "ledger"
-                    evidence = "ledger " + ",".join(sorted(rid))
-                    checked_on = today_iso
-            else:
-                status, method, evidence, checked_on = "unconfirmed", "", "", ""
-            page = source_cit["page"]
-            url = source_cit["url"]
-            claim = _truncate_for_store(source_cit["claim"])
-            first_seen = today_iso
+    for c in current:
+        key = c["key"]
+        base = None
+        if key in by_key:
+            base = dict(by_key[key])
+        elif key in removed_by_key:
+            base = dict(removed_by_key.pop(key))
         else:
-            # Orphaned key (no longer extracted, no restore needed) — keep as-is
-            prev = by_key.get(k)
-            if prev:
-                status = prev.get("status", "unconfirmed")
-                method = prev.get("method", "")
-                evidence = prev.get("evidence", "")
-                checked_on = prev.get("checked_on", "")
-            else:
-                prev_rm = old_removed.get(k, {})
-                status = prev_rm.get("status", "unconfirmed")
-                method = prev_rm.get("method", "")
-                evidence = prev_rm.get("evidence", "")
-                checked_on = prev_rm.get("checked_on", "")
-            page = prev.get("page", old_removed.get(k, {}).get("page", ""))
-            url = prev.get("url", old_removed.get(k, {}).get("url", ""))
-            claim = prev.get("claim", old_removed.get(k, {}).get("claim", ""))
-            first_seen = prev.get("first_seen", old_removed.get(k, {}).get("first_seen", ""))
-            ledger_ids_val = ""
-        new_rows.append({
-            "key": k, "page": page, "url": url,
-            "claim": claim, "status": status,
-            "checked_on": checked_on, "method": method,
-            "evidence": evidence, "first_seen": first_seen,
-            "ledger_ids": source_cit["ledger_ids"] and ",".join(source_cit["ledger_ids"]) or ""
-            if source_cit else (prev.get("ledger_ids", "") if prev else ""),
-        })
+            base = {
+                "key": key, "page": c["page"], "url": c["url"], "claim": c["claim"],
+                "status": "unconfirmed", "checked_on": "", "method": "", "evidence": "",
+                "first_seen": today, "ledger_ids": (),
+            }
+        base["key"] = key
+        base["page"] = c["page"]
+        base["url"] = c["url"]
+        base["claim"] = c["claim"]
+        base["ledger_ids"] = tuple(c["ledger_ids"])
+        ids = base["ledger_ids"]
+        if ids and ledger_ids is not None and all(x in ledger_ids for x in ids) and base.get("status") == "unconfirmed":
+            base["status"] = "confirmed"
+            base["method"] = "ledger"
+            base["evidence"] = "ledger " + ",".join(ids)
+            base["checked_on"] = today
+        if base.get("method") == "ledger":
+            ok = bool(ids) and ledger_ids is not None and all(x in ledger_ids for x in ids)
+            if not ok:
+                base["status"] = "unconfirmed"
+                base["method"] = ""
+                base["evidence"] = ""
+                base["checked_on"] = ""
+        st = base.get("status", "unconfirmed")
+        if st not in counts:
+            st = "unconfirmed"
+            base["status"] = st
+        counts[st] += 1
+        out_rows.append(base)
 
-    remaining = {k: v for k, v in old_removed.items() if k not in restored_keys}
-    removed_rows_out.extend(remaining.values())
+    new_removed = []
+    for r in existing_rows:
+        if r["key"] not in current_keys:
+            new_removed.append(r)
+    # keep removed rows that were not restored
+    for r in removed_by_key.values():
+        if r["key"] not in current_keys:
+            new_removed.append(r)
 
-    write_inventory(inv_path, new_rows)
-    if removed_rows_out:
-        write_inventory(removed_path, removed_rows_out)
-
-    counts: dict[str, int] = {"confirmed": 0, "unconfirmed": 0,
-                               "unsupported": 0, "nav": 0}
-    for r in new_rows:
-        s = r.get("status", "")
-        if s in counts:
-            counts[s] += 1
-    for s in sorted(counts):
-        print(f"{s}\t{counts[s]}")
+    write_inventory(inv, out_rows)
+    write_inventory(removed_path, new_removed)
+    for k in ["confirmed", "unconfirmed", "unsupported", "nav"]:
+        print(f"{k}\t{counts[k]}")
     return 0
 
 
-def cmd_mark(args: argparse.Namespace) -> int:
-    keys_list = list(args.keys or [])
-    if args.file:
-        keys_list.extend(Path(args.file).read_text(encoding="utf-8").splitlines())
-    keys_list = [k.strip() for k in keys_list if k.strip()]
-    if not keys_list:
+def cmd_mark(args) -> int:
+    inv = Path(args.inventory)
+    today = args.today or date.today().isoformat()
+    status = args.status
+    method = args.method
+    evidence = args.evidence
+    keys = args.keys
+    if status not in STATUSES:
+        raise SystemExit(f"bad status: {status}")
+    if method not in METHODS:
+        raise SystemExit(f"bad method: {method}")
+    if not evidence:
+        print("evidence required", file=sys.stderr)
         return 2
-    valid_methods = {"", "ledger", "source_text", "human"}
-    if args.method not in valid_methods:
-        print(f"invalid method: {args.method}. Choices: ledger, source_text, human",
-              file=sys.stderr)
+    if not inv.exists():
+        print(f"inventory not found: {inv}", file=sys.stderr)
         return 2
-    inv_path = Path(args.inventory)
-    if not inv_path.exists():
-        print(f"inventory not found: {inv_path}", file=sys.stderr)
-        return 2
-    rows = read_inventory(inv_path)
-    by_key: dict[str, dict[str, str]] = {r["key"]: r for r in rows}
-    if args.status in ("confirmed", "unsupported") and not args.evidence:
-        print("mark requires --evidence for confirmed/unsupported", file=sys.stderr)
-        return 2
-    unknown = [k for k in keys_list if k not in by_key]
+    rows = read_inventory(inv)
+    by_key = {r["key"]: r for r in rows}
+    unknown = [k for k in keys if k not in by_key]
     if unknown:
-        for k in unknown:
-            print(f"unknown: {k}", file=sys.stderr)
+        print("unknown keys: " + ", ".join(unknown), file=sys.stderr)
         return 2
-    today_iso = _today(args.today).isoformat()
-    for k in keys_list:
+    for k in keys:
         r = by_key[k]
-        r["status"] = args.status
-        r["method"] = args.method or ""
-        r["evidence"] = args.evidence or ""
-        r["checked_on"] = today_iso
-    write_inventory(inv_path, list(by_key.values()))
-    print(f"marked {len(keys_list)} citation(s)")
+        r["status"] = status
+        r["method"] = method
+        r["evidence"] = evidence
+        r["checked_on"] = today
+    write_inventory(inv, rows)
+    print(f"marked {len(keys)}")
     return 0
 
 
-def cmd_todo(args: argparse.Namespace) -> int:
-    inv_path = Path(args.inventory)
-    if not inv_path.exists():
-        print(f"inventory not found: {inv_path}", file=sys.stderr)
-        return 2
-    rows = read_inventory(inv_path)
-    target = args.status or "unconfirmed"
-    selected = [r for r in rows if r.get("status") == target]
-    groups: dict[str, list[dict[str, str]]] = {}
-    for r in selected:
-        groups.setdefault(r["page"], []).append(r)
-    out_lines: list[str] = []
-    for page in sorted(groups):
-        out_lines.append(f"## {page}")
-        for r in sorted(groups[page], key=lambda x: x.get("url", "")):
-            claim_short = r.get("claim", "").strip()[:120]
-            out_lines.append(f"- [ ] {r['key']} {r['url']}")
-            out_lines.append(f"    {claim_short}")
-    if out_lines:
-        print("\n".join(out_lines))
-    else:
-        print("(none)")
+def cmd_todo(args) -> int:
+    inv = Path(args.inventory)
+    status = args.status
+    rows = read_inventory(inv) if inv.exists() else []
+    rows = [r for r in rows if r.get("status") == status]
+    rows = sorted(rows, key=lambda r: (r["page"], r["url"], r["key"]))
+    by_page = {}
+    for r in rows:
+        by_page.setdefault(r["page"], []).append(r)
+    for page in sorted(by_page):
+        print(f"## {page}")
+        for r in by_page[page]:
+            print(f"- [ ] {r['key']} {r['url']}")
+            print(f"    {r['claim']}")
     return 0
 
 
-def cmd_gate(args: argparse.Namespace) -> int:
-    inv_path = Path(args.inventory)
+def cmd_gate(args) -> int:
+    inv = Path(args.inventory)
+    docs = Path(args.docs)
     baseline_path = Path(args.baseline)
-    if not inv_path.exists():
-        print(f"inventory not found: {inv_path}", file=sys.stderr)
+    ledger_ids = _load_ledger_ids(args.ledger_ids)
+    if not inv.exists():
+        print(f"missing inventory: {inv}", file=sys.stderr)
         return 2
     if not baseline_path.exists():
-        print(f"baseline not found: {baseline_path}", file=sys.stderr)
+        print(f"missing baseline: {baseline_path}", file=sys.stderr)
         return 2
-
-    baseline_keys: set[str] = set()
-    for ln in baseline_path.read_text(encoding="utf-8").splitlines():
-        s = ln.strip()
-        if s:
-            baseline_keys.add(s)
-
-    led_set: set[str] = set()
-    if args.ledger_ids:
-        led_path = Path(args.ledger_ids)
-        if led_path.exists():
-            for ln in led_path.read_text(encoding="utf-8").splitlines():
-                s = ln.strip()
-                if s:
-                    led_set.add(s)
-
-    rows = read_inventory(inv_path)
-    by_key: dict[str, dict[str, str]] = {r["key"]: r for r in rows}
-
-    current = extract_citations(Path(args.docs))
-
+    baseline = set()
+    for line in baseline_path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line:
+            baseline.add(line)
+    rows = read_inventory(inv)
+    by_key = {r["key"]: r for r in rows}
+    current = extract_citations(docs)
     if not current:
-        print("error: no citations found in docs", file=sys.stderr)
+        print("no citations found", file=sys.stderr)
         return 2
+    failures = []
+    for c in current:
+        key = c["key"]
+        row = by_key.get(key)
+        if row and row.get("status") == "unsupported":
+            failures.append(c)
+            continue
+        if key in baseline:
+            continue
+        if row and row.get("status") in {"confirmed", "nav"}:
+            continue
+        ids = tuple(c.get("ledger_ids", ()))
+        if ids and ledger_ids is not None and all(x in ledger_ids for x in ids):
+            continue
+        failures.append(c)
+    for c in failures:
+        claim = str(c["claim"]).replace("\t", " ").replace("\n", " ")
+        print(f"{c['page']}\t{c['url']}\t{claim}")
+    return 1 if failures else 0
 
-    fails: list[tuple[str, str, str]] = []
-    for cit in current:
-        k = cit["key"]
-        if k in baseline_keys:
-            continue
-        row = by_key.get(k)
-        if row is None:
-            fails.append((cit["page"], cit["url"], cit["claim"]))
-            continue
-        row_status = row.get("status", "")
-        if row_status == "nav":
-            continue
-        if row_status == "confirmed":
-            continue
-        row_ledger_ids = row.get("ledger_ids", "")
-        if row_ledger_ids and led_set:
-            id_list = [v.strip() for v in row_ledger_ids.split(",") if v.strip()]
-            if id_list and all(v in led_set for v in id_list):
-                continue
-        fails.append((cit["page"], cit["url"], cit["claim"]))
 
-    if fails:
-        fails.sort()
-        for page, url, claim in fails:
-            print(f"{page}\t{url}\t{claim[:120]}")
-        return 1
+def cmd_baseline(args) -> int:
+    docs = Path(args.docs)
+    out = Path(args.out)
+    if out.exists():
+        print(f"baseline exists: {out}", file=sys.stderr)
+        return 2
+    current = extract_citations(docs)
+    keys = sorted({c["key"] for c in current})
+    _atomic_write(out, "".join(k + "\n" for k in keys))
     return 0
 
 
-def cmd_baseline(args: argparse.Namespace) -> int:
-    out_path = Path(args.out)
-    if out_path.exists():
-        print(f"refusing to overwrite: {out_path}", file=sys.stderr)
-        return 2
-    docs_dir = Path(args.docs)
-    citations = extract_citations(docs_dir)
-    keys = sorted({c["key"] for c in citations})
-    content = "\n".join(keys) + ("\n" if keys else "")
-    _atomic_write(out_path, content)
-    print(f"wrote {len(keys)} key(s) to {out_path}")
-    return 0
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="citation_inventory")
+    sub = parser.add_subparsers(dest="cmd", required=True)
 
-
-# ---------------------------------------------------------------------------
-# CLI wiring
-# ---------------------------------------------------------------------------
-
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Citation inventory")
-    subparsers = parser.add_subparsers(dest="cmd", required=True)
-
-    p_up = subparsers.add_parser("update")
+    p_up = sub.add_parser("update")
     p_up.add_argument("--inventory", required=True)
     p_up.add_argument("--docs", required=True)
     p_up.add_argument("--ledger-ids")
     p_up.add_argument("--today")
     p_up.set_defaults(func=cmd_update)
 
-    p_mk = subparsers.add_parser("mark")
+    p_mk = sub.add_parser("mark")
     p_mk.add_argument("--inventory", required=True)
-    p_mk.add_argument("--keys", nargs="*", default=[])
-    p_mk.add_argument("--file")
-    p_mk.add_argument("--status", required=True,
-                       choices=["confirmed", "unconfirmed",
-                                "unsupported", "nav"])
-    p_mk.add_argument("--method", default="")
-    p_mk.add_argument("--evidence", default="")
+    p_mk.add_argument("--status", required=True, choices=sorted(STATUSES))
+    p_mk.add_argument("--method", required=True, choices=sorted(METHODS))
+    p_mk.add_argument("--evidence", required=True)
     p_mk.add_argument("--today")
+    p_mk.add_argument("keys", nargs="+")
     p_mk.set_defaults(func=cmd_mark)
 
-    p_td = subparsers.add_parser("todo")
+    p_td = sub.add_parser("todo")
     p_td.add_argument("--inventory", required=True)
     p_td.add_argument("--status", default="unconfirmed")
     p_td.set_defaults(func=cmd_todo)
 
-    p_gt = subparsers.add_parser("gate")
+    p_gt = sub.add_parser("gate")
     p_gt.add_argument("--inventory", required=True)
     p_gt.add_argument("--docs", required=True)
     p_gt.add_argument("--baseline", required=True)
     p_gt.add_argument("--ledger-ids")
     p_gt.set_defaults(func=cmd_gate)
 
-    p_bl = subparsers.add_parser("baseline")
-    p_bl.add_argument("--inventory", required=True)
+    p_bl = sub.add_parser("baseline")
     p_bl.add_argument("--docs", required=True)
     p_bl.add_argument("--out", required=True)
     p_bl.set_defaults(func=cmd_baseline)
