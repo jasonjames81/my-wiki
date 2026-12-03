@@ -137,56 +137,7 @@ def _sentence_spans(line: str):
     return [(s, e) for s, e in covered if s < e or (s == e == n)] or [(0, n)]
 
 
-def _markers_in_span(line: str, s: int, e: int):
-    ids = []
-    for m in LEDGER_RE.finditer(line, s, e):
-        for mid in ID_RE.findall(m.group(1)):
-            if mid not in ids:
-                ids.append(mid)
-    # also include other marker objects? no, only L: markers count for ledger_ids
-    return ids
-
-
 def _span_ledger_ids(line: str, spans: list[tuple[int, int]]):
-    result = []
-    for idx, (s, e) in enumerate(spans):
-        ids = []
-        # markers belonging to this span
-        for m in MARKER_RE.finditer(line):
-            ms, me = m.start(), m.end()
-            owner = None
-            for j, (ss, se) in enumerate(spans):
-                if ss <= ms < se:
-                    owner = j
-                    break
-            if owner is None:
-                # marker at very end? check if starts at end of last span
-                for j, (ss, se) in enumerate(spans):
-                    if ms == se:
-                        owner = j
-                        break
-            if owner != idx:
-                continue
-            # check reassignment: if owner == idx and only spaces/other comments between end of prev span and marker
-            # then belongs to previous span
-            if idx > 0:
-                prev_end = spans[idx - 1][1]
-                if ms >= prev_end:
-                    between = line[prev_end:ms]
-                    # remove other comments from between
-                    between_wo = MARKER_RE.sub("", between)
-                    if between_wo.strip() == "":
-                        # belongs to previous span
-                        continue
-            lm = LEDGER_RE.fullmatch(m.group(0))
-            if lm:
-                for mid in ID_RE.findall(lm.group(1)):
-                    if mid not in ids:
-                        ids.append(mid)
-        result.append(tuple(ids))
-
-    # handle markers that were reassigned to previous span - we skipped them above when owner==idx
-    # but we need to add them to prev span. Easier: do assignment pass.
     assigned = [[] for _ in spans]
     for m in MARKER_RE.finditer(line):
         ms = m.start()
@@ -295,10 +246,7 @@ def extract_citations(docs_dir: Path) -> list[dict]:
     seen = set()
     for path in _iter_docs(docs_dir):
         page = path.relative_to(docs_dir).as_posix()
-        try:
-            text = path.read_text(encoding="utf-8")
-        except Exception:
-            continue
+        text = path.read_text(encoding="utf-8")
         lines = text.splitlines()
         i = 0
         # front matter only when first line is ---
