@@ -5,7 +5,7 @@
 # Configuration
 # ---------------------------------------------------------------------------
 CITATION_DIR="${CITATION_DIR:-$(git rev-parse --show-toplevel)/.research}"
-PYTHON="${PYTHON:-$HOME/projects/venv/bin/python}"
+PYTHON="${PYTHON:-python3}"
 
 INVENTORY_FILE="$CITATION_DIR/citation-inventory.tsv"
 BASELINE_FILE="$CITATION_DIR/citation-baseline.txt"
@@ -17,10 +17,24 @@ REPO_ROOT="$(git rev-parse --show-toplevel)"
 # Read pushed refs from stdin
 # ---------------------------------------------------------------------------
 pushed_main=false
+saved_local_sha=""
 while IFS=' ' read -r local_ref local_sha remote_ref remote_sha; do
     # skip empty lines / comments
     [[ -z "$local_ref" || "$local_ref" == \#* ]] && continue
-    if [[ "$local_ref" == "refs/heads/main" ]]; then
+
+    # Save sha inside the loop (not cleared at end).
+    saved_local_sha="$local_sha"
+
+    # A deletion (all-zero sha) exits 0 immediately.
+    trimmed_local="$(echo "$local_sha" | tr -d '[:space:]')"
+    trimmed_remote="$(echo "$remote_sha" | tr -d '[:space:]')"
+    if [[ "$trimmed_local" == "0000000000000000000000000000000000000000" ]] || \
+       [[ "$trimmed_remote" == "0000000000000000000000000000000000000000" ]]; then
+        exit 0
+    fi
+
+    # Match on REMOTE ref refs/heads/main.
+    if [[ "$remote_ref" == "refs/heads/main" ]]; then
         pushed_main=true
     fi
 done
@@ -41,11 +55,15 @@ fi
 # ---------------------------------------------------------------------------
 # Extract docs from the pushed commit into a temporary directory
 # ---------------------------------------------------------------------------
-TMPDIR="$(mktemp -d)"
-trap 'rm -rf "$TMPDIR"' EXIT
+_inv_tmp="$(mktemp -d)"
+trap 'rm -rf "$_inv_tmp"' EXIT
 
 cd "$REPO_ROOT"
-git archive "$local_sha" src/content/docs 2>/dev/null | tar -x -C "$TMPDIR" || true
+git archive "${saved_local_sha:-HEAD}" src/content/docs 2>/dev/null | tar -x -C "$_inv_tmp"
+if [[ $? -ne 0 ]]; then
+    echo "ERROR: git archive failed for ${saved_local_sha:-HEAD}" >&2
+    exit 1
+fi
 
 # ---------------------------------------------------------------------------
 # Run the gate check (do NOT use set -e so we can inspect exit code)
@@ -55,7 +73,7 @@ GATE_ARGS=(
     -m scripts.ledger.citation_inventory
     gate
     --inventory "$INVENTORY_FILE"
-    --docs "$TMPDIR"
+    --docs "$_inv_tmp"
     --baseline "$BASELINE_FILE"
 )
 
@@ -63,9 +81,12 @@ if [[ -f "$LEDGER_IDS_FILE" ]]; then
     GATE_ARGS+=(--ledger-ids "$LEDGER_IDS_FILE")
 fi
 
-PYTHONPATH="$REPO_ROOT" "$PYTHON" "${GATE_ARGS[@]}" || {
+PYTHONPATH="$REPO_ROOT" "$PYTHON" "${GATE_ARGS[@]}"
+GATE_RC=$?
+
+if [[ $GATE_RC -ne 0 ]]; then
     echo "Push to main blocked: unconfirmed citations (above)." >&2
     exit 1
-}
+fi
 
 exit 0

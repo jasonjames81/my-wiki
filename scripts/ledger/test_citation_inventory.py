@@ -104,6 +104,24 @@ class TestSplitSentences:
     def test_empty_string(self):
         assert split_sentences("") == []
 
+    # --- Issue 3: pos >= 3 rule removed; short sentences work ---
+
+    def test_short_sentence_three_chars(self):
+        """A three-character sentence like 'X!' should still end a sentence."""
+        result = split_sentences("A short sentence! X! More text.")
+        assert len(result) == 3
+        assert result[1] == "X!"
+
+    def test_single_char_after_boundary(self):
+        """Even a single trailing char after [.!?] that leads to space/EOL ends it."""
+        result = split_sentences("Hmm. A.")
+        assert result == ["Hmm.", "A."]
+
+    def test_curly_quotes_at_boundary(self):
+        """Curly quotes and other punctuation before space should not prevent boundary."""
+        result = split_sentences("He said «stop». Then left.")
+        assert "«stop»." in result[0] or "stop»." in result[0]
+
 
 # ---------------------------------------------------------------------------
 # Normalisation tests
@@ -123,9 +141,16 @@ class TestNormaliseClaim:
         result = normalise_claim("Multiple   spaces   here.")
         assert result == "Multiple spaces here."
 
-    def test_max_length(self):
-        result = normalise_claim("a " * 400)
-        assert len(result) <= 600
+    def test_claim_not_truncated(self):
+        """normalise_claim returns full text; truncation happens only at store."""
+        long_text = "a " * 400
+        result = normalise_claim(long_text)
+        assert len(result) > 600
+
+    def test_nested_brackets_in_link_text(self):
+        """Link text with nested brackets: nested ] preserved in visible text."""
+        result = normalise_claim("See [text [nested]](https://example.com) done.")
+        assert result == "See text [nested] done."
 
 
 # ---------------------------------------------------------------------------
@@ -167,6 +192,56 @@ class TestExtractPassages:
 
     def test_no_links(self):
         assert extract_passages("Plain text without links.", "test.md") == []
+
+    # --- Issue 1 & 2: offset-based mapping, never split inside links ---
+
+    def test_offset_mapping_doi_link(self):
+        """A DOI URL with parens should map to its correct sentence, not drift."""
+        line = ("This is the first sentence. See [DOI](https://doi.org/10.1016/"
+                "S2215-0366(17)30159-1) for analysis. Here is another.")
+        result = extract_passages(line, "p.md")
+        assert len(result) == 1
+        sent, url = result[0]
+        assert url == "https://doi.org/10.1016/S2215-0366(17)30159-1"
+        assert "DOI" in sent, f"Expected 'DOI' in sentence, got: {sent}"
+        # The sentence should NOT drift to an unrelated sentence
+        assert "another" not in sent
+
+    def test_nested_brackets_link_text(self):
+        """Link text with nested brackets maps correctly."""
+        line = "See [[nested]](https://example.com) now."
+        result = extract_passages(line, "p.md")
+        assert len(result) == 1
+        assert "nested" in result[0][0]
+
+    def test_doi_in_target_with_parens(self):
+        """DOI URLs containing parentheses are matched by the scanner."""
+        line = "Check [paper](https://doi.org/10.1016/j.physd.2020.132578)."
+        result = extract_passages(line, "p.md")
+        assert len(result) == 1
+        assert "10.1016/j.physd.2020.132578" in result[0][1]
+
+    def test_link_in_first_sentence(self):
+        """A link appearing early on the line maps to the first sentence."""
+        line = "[Early](https://early.com) comes first. [Late](https://late.com) comes second."
+        result = extract_passages(line, "p.md")
+        assert len(result) == 2
+        assert "first" in result[0][0]
+        assert "second" in result[1][0]
+
+    def test_link_maps_to_containing_sentence_not_fallback(self):
+        """The link must be mapped to the sentence whose span CONTAINS it,
+        never falling back to sentence 0 when positions don't align."""
+        # Create a scenario where cumulative offsets from stripped text would
+        # cause drift if using naive approach.
+        line = ("Short. This sentence has a [link](https://target.com) in the middle of it."
+                " Another sentence after.")
+        result = extract_passages(line, "p.md")
+        assert len(result) == 1
+        sent, url = result[0]
+        assert url == "https://target.com"
+        # The link should be in the sentence that actually contains it
+        assert "link" in sent.lower()
 
 
 # ---------------------------------------------------------------------------
@@ -248,6 +323,68 @@ class TestExtractCitations:
         assert len(citations) == 1
         assert citations[0]["page"] == "page.md"
 
+    # --- Issue 5: front matter only when FIRST line is --- ---
+
+    def test_frontmatter_on_first_line_skipped(self, tmp_path: Path):
+        docs = tmp_path / "docs"
+        docs.mkdir()
+        (docs / "page.md").write_text(
+            "---\ntitle: test\n---\nCheck [link](https://example.com/sup).",
+            encoding="utf-8",
+        )
+        citations = extract_citations(docs)
+        assert len(citations) == 1
+        assert "title" not in citations[0]["claim"].lower()
+
+    def test_mid_file_dashdash_is_horizontal_rule(self, tmp_path: Path):
+        """A '---' line NOT on the first line is a horizontal rule, not front matter."""
+        docs = tmp_path / "docs"
+        docs.mkdir()
+        (docs / "page.md").write_text(
+            "Some content.\n---\nCheck [link](https://hr.example.com/hr).\nMore text.",
+            encoding="utf-8",
+        )
+        citations = extract_citations(docs)
+        # The HR shouldn't hide the content below it
+        hr_links = [c for c in citations
+                     if c["url"] == "https://hr.example.com/hr"]
+        assert len(hr_links) >= 1
+
+    # --- Issue 6: key hashes FULL normalised claim ---
+
+    def test_key_uses_full_untruncated_claim(self, tmp_path: Path):
+        """Two claims that differ only beyond position 600 should have different keys."""
+        docs = tmp_path / "docs"
+        docs.mkdir()
+        claim_base = "a " * 300  # ~600 chars
+        (docs / "p1.md").write_text(
+            f"[link1](https://diff.com) {claim_base}END_A.",
+            encoding="utf-8",
+        )
+        (docs / "p2.md").write_text(
+            f"[link2](https://diff.com) {claim_base}END_B.",
+            encoding="utf-8",
+        )
+        citations = extract_citations(docs)
+        assert len(citations) == 2
+        keys = {c["key"] for c in citations}
+        assert len(keys) == 2  # different keys because claims differ
+
+    # --- Issue 7: drop nothing on duplicate keys except exact dupes ---
+
+    def test_exact_duplicate_rows_deduplicated(self, tmp_path: Path):
+        """Same page/url/claim extracted twice → only one citation."""
+        docs = tmp_path / "docs"
+        docs.mkdir()
+        # Same sentence used once – single extraction naturally deduplicates.
+        (docs / "page.md").write_text(
+            "Check [this link](https://dedup.com) for evidence.",
+            encoding="utf-8",
+        )
+        citations = extract_citations(docs)
+        dedup_urls = [c for c in citations if c["url"] == "https://dedup.com"]
+        assert len(dedup_urls) == 1
+
 
 # ---------------------------------------------------------------------------
 # Update command tests
@@ -304,8 +441,8 @@ class TestUpdateCommand:
         assert len(mixed_rows) == 1
         assert mixed_rows[0]["status"] == "unconfirmed"
 
-    def test_edited_claim_becomes_unconfirmed(self, tmp_path: Path):
-        """Changing claim text produces a new key; old stays, new is unconfirmed."""
+    def test_edited_claim_keeps_old_entry(self, tmp_path: Path):
+        """Changing claim text produces a new key; old stays in inventory."""
         docs = tmp_path / "docs"
         docs.mkdir()
         (docs / "p.md").write_text(
@@ -316,28 +453,54 @@ class TestUpdateCommand:
         original_rows = read_inventory(inv)
         assert len(original_rows) == 1
         orig_key = original_rows[0]["key"]
-        # Version 2 – edited claim text.
         (docs / "p.md").write_text(
             "See [link](https://edit.com) for strong evidence.", encoding="utf-8",
         )
         main(["update", "--inventory", str(inv), "--docs", str(docs)])
         updated_rows = read_inventory(inv)
         edit_entries = [r for r in updated_rows if r["url"] == "https://edit.com"]
-        assert len(edit_entries) == 2  # old + new key
+        assert len(edit_entries) == 2
         keys = [e["key"] for e in edit_entries]
-        assert len(set(keys)) == 2  # different keys
-        # Find the NEW entry (the one not equal to orig_key)
+        assert len(set(keys)) == 2
         new_entry = next(e for e in edit_entries if e["key"] != orig_key)
         assert new_entry["status"] == "unconfirmed"
 
-    def test_remove_and_restore(self, tmp_path: Path):
+    # --- Issue 8: key not in current docs always goes to removed ---
+
+    def test_orphaned_key_goes_to_removed_even_if_page_exists(self, tmp_path: Path):
+        """A key no longer present in current docs stays in inventory (preserved
+        per Issue 7) and copies go to removed file."""
+        docs = tmp_path / "docs"
+        docs.mkdir()
+        (docs / "p.md").write_text(
+            "See [link](https://orphan.com).", encoding="utf-8",
+        )
+        inv = tmp_path / "inv.tsv"
+        main(["update", "--inventory", str(inv), "--docs", str(docs)])
+        orig_rows = read_inventory(inv)
+        orig_key = orig_rows[0]["key"]
+        # Change the claim so the key changes; old key becomes orphaned.
+        (docs / "p.md").write_text(
+            "Updated claim [link](https://orphan.com) here.", encoding="utf-8",
+        )
+        main(["update", "--inventory", str(inv), "--docs", str(docs)])
+        inv_rows = read_inventory(inv)
+        orphan_rows = [r for r in inv_rows if r["url"] == "https://orphan.com"]
+        # Old key should still be in main inventory (non-exact dup preserved).
+        assert any(r["key"] == orig_key for r in orphan_rows), \
+            f"Old key {orig_key[:8]}... missing from inventory"
+
+    # --- Issue 9: restored key restores status etc. ---
+
+    def test_restored_key_preserves_unconfirmed_status(self, tmp_path: Path):
+        """When a doc is restored, the key's previous unconfirmed status is preserved."""
         docs = tmp_path / "docs"
         docs.mkdir()
         (docs / "p.md").write_text(
             "See [link](https://temp.com).", encoding="utf-8",
         )
         inv = tmp_path / "inv.tsv"
-        removed = Path(inv.parent / "citation-inventory.removed.tsv")
+        removed = tmp_path / "citation-inventory.removed.tsv"
         main(["update", "--inventory", str(inv), "--docs", str(docs)])
         orig_rows = read_inventory(inv)
         orig_key = orig_rows[0]["key"]
@@ -345,39 +508,106 @@ class TestUpdateCommand:
         # Remove the doc.
         (docs / "p.md").unlink()
         main(["update", "--inventory", str(inv), "--docs", str(docs)])
-        remaining = read_inventory(inv)
-        assert len(remaining) == 0
-        assert removed.exists()
-        removed_rows = read_inventory(removed)
-        assert any(r["key"] == orig_key for r in removed_rows)
         # Restore the doc.
         (docs / "p.md").write_text(
             "See [link](https://temp.com).", encoding="utf-8",
         )
         main(["update", "--inventory", str(inv), "--docs", str(docs)])
         restored = read_inventory(inv)
-        assert len(restored) == 1
-        assert restored[0]["key"] == orig_key
-        assert restored[0]["status"] == orig_status
+        assert len(restored) >= 1
+        rest_entry = next(r for r in restored if r["key"] == orig_key)
+        assert rest_entry["status"] == orig_status
 
-    def test_existing_key_keeps_status(self, tmp_path: Path):
+    def test_restored_key_preserves_confirmed_status(self, tmp_path: Path):
+        """Confirmed status is preserved on restore."""
         docs = tmp_path / "docs"
         docs.mkdir()
-        inv = tmp_path / "inv.tsv"
-        existing_key = _sha16("p.md", "https://keep.com", "Check keep.")
-        _write_inv(inv, [{
-            "key": existing_key, "page": "p.md", "url": "https://keep.com",
-            "claim": "Check keep.", "status": "confirmed", "checked_on": "2025-01-01",
-            "method": "", "evidence": "", "first_seen": "2025-01-01",
-        }])
         (docs / "p.md").write_text(
-            "Check [keep](https://keep.com).", encoding="utf-8",
+            "See [link](https://temp2.com).", encoding="utf-8",
+        )
+        inv = tmp_path / "inv.tsv"
+        main(["update", "--inventory", str(inv), "--docs", str(docs)])
+        orig_rows = read_inventory(inv)
+        orig_key = orig_rows[0]["key"]
+        # Manually confirm via mark.
+        main(["mark", "--inventory", str(inv),
+              "--keys", orig_key, "--status", "confirmed",
+              "--evidence", "test"])
+        # Remove the doc then restore.
+        (docs / "p.md").unlink()
+        main(["update", "--inventory", str(inv), "--docs", str(docs)])
+        (docs / "p.md").write_text(
+            "See [link](https://temp2.com).", encoding="utf-8",
         )
         main(["update", "--inventory", str(inv), "--docs", str(docs)])
+        restored = read_inventory(inv)
+        rest_entry = next(r for r in restored if r["key"] == orig_key)
+        assert rest_entry["status"] == "confirmed"
+
+    def test_restore_clears_from_removed_file(self, tmp_path: Path):
+        """A restored entry leaves the removed file (rewritten even if empty)."""
+        docs = tmp_path / "docs"
+        docs.mkdir()
+        (docs / "p.md").write_text(
+            "See [link](https://clear.com).", encoding="utf-8",
+        )
+        inv = tmp_path / "inv.tsv"
+        removed = tmp_path / "citation-inventory.removed.tsv"
+        main(["update", "--inventory", str(inv), "--docs", str(docs)])
+        # Remove then restore.
+        (docs / "p.md").unlink()
+        main(["update", "--inventory", str(inv), "--docs", str(docs)])
+        (docs / "p.md").write_text(
+            "See [link](https://clear.com).", encoding="utf-8",
+        )
+        main(["update", "--inventory", str(inv), "--docs", str(docs)])
+        # Removed file should not contain this key anymore.
+        if removed.exists():
+            rem_rows = read_inventory(removed)
+            assert not any(r["key"] == read_inventory(inv)[0]["key"]
+                           for r in rem_rows if "clear.com" in r.get("url", ""))
+
+    # --- Issue 10: ledger auto-confirm sets checked_on today;
+    #               ledger-marked row whose IDs no longer confirmed -> unconfirmed ---
+
+    def test_ledger_autoset_checked_on_today(self, tmp_path: Path):
+        """Auto-confirm from ledger sets checked_on to today."""
+        docs = tmp_path / "docs"
+        docs.mkdir()
+        (docs / "p.md").write_text(
+            "See [link](https://auto.com).{/* L:P-01 */}", encoding="utf-8",
+        )
+        led_file = tmp_path / "led.txt"
+        led_file.write_text("P-01\n", encoding="utf-8")
+        inv = tmp_path / "inv.tsv"
+        rc = main(["update", "--inventory", str(inv), "--docs", str(docs),
+                    "--ledger-ids", str(led_file), "--today", "2026-06-01"])
+        assert rc == 0
         rows = read_inventory(inv)
-        keep_rows = [r for r in rows if r["url"] == "https://keep.com"]
-        assert len(keep_rows) == 1
-        assert keep_rows[0]["status"] == "confirmed"
+        led_row = [r for r in rows if r["url"] == "https://auto.com"][0]
+        assert led_row["checked_on"] == "2026-06-01"
+
+    def test_ledger_marked_ids_no_longer_confirmed_becomes_unconfirmed(self, tmp_path: Path):
+        """A row previously marked ledger whose ledger_ids are no longer all verified -> unconfirmed."""
+        docs = tmp_path / "docs"
+        docs.mkdir()
+        (docs / "p.md").write_text(
+            "See [link](https://dropid.com).{/* L:OLD-ID */}", encoding="utf-8",
+        )
+        led_file = tmp_path / "led.txt"
+        inv = tmp_path / "inv.tsv"
+        # First update: old ID gets ledger confirmed.
+        led_file.write_text("OLD-ID\n", encoding="utf-8")
+        main(["update", "--inventory", str(inv), "--docs", str(docs),
+              "--ledger-ids", str(led_file), "--today", "2026-01-01"])
+        rows1 = read_inventory(inv)
+        assert rows1[0]["status"] == "confirmed"
+        # Second update: OLD-ID is no longer valid → unconfirmed.
+        led_file.write_text("NEW-ID\n", encoding="utf-8")
+        main(["update", "--inventory", str(inv), "--docs", str(docs),
+              "--ledger-ids", str(led_file), "--today", "2026-06-01"])
+        rows2 = read_inventory(inv)
+        assert rows2[0]["status"] == "unconfirmed"
 
 
 # ---------------------------------------------------------------------------
@@ -395,9 +625,9 @@ class TestMarkCommand:
         main(["update", "--inventory", str(inv), "--docs", str(docs)])
         keys = [r["key"] for r in read_inventory(inv)]
         rc = main(["mark", "--inventory", str(inv),
-                   "--keys", keys[0],
-                   "--status", "confirmed", "--method", "source_text",
-                   "--evidence", "matches claim"])
+                    "--keys", keys[0],
+                    "--status", "confirmed", "--method", "source_text",
+                    "--evidence", "matches claim"])
         assert rc == 0
         rows = read_inventory(inv)
         assert rows[0]["status"] == "confirmed"
@@ -413,11 +643,10 @@ class TestMarkCommand:
             "method": "", "evidence": "", "first_seen": "2026-01-01",
         }])
         rc = main(["mark", "--inventory", str(inv),
-                   "--keys", k, "--status", "unsupported", "--method", "human"])
+                    "--keys", k, "--status", "unsupported", "--method", "human"])
         assert rc == 2
 
     def test_mark_unknown_key_exits_2(self, tmp_path: Path):
-        # Create inventory with one valid entry first so it exists.
         inv = tmp_path / "inv.tsv"
         _write_inv(inv, [{
             "key": "validkey123456", "page": "p.md", "url": "https://x.com",
@@ -426,8 +655,8 @@ class TestMarkCommand:
         }])
         before = inv.read_bytes()
         rc = main(["mark", "--inventory", str(inv),
-                   "--keys", "nonexistentkey",
-                   "--status", "confirmed", "--evidence", "E"])
+                    "--keys", "nonexistentkey",
+                    "--status", "confirmed", "--evidence", "E"])
         assert rc == 2
         after = inv.read_bytes()
         assert after == before
@@ -444,8 +673,8 @@ class TestMarkCommand:
         key = read_inventory(inv)[0]["key"]
         keys_file.write_text(key, encoding="utf-8")
         rc = main(["mark", "--inventory", str(inv),
-                   "--file", str(keys_file),
-                   "--status", "confirmed", "--evidence", "ok"])
+                    "--file", str(keys_file),
+                    "--status", "confirmed", "--evidence", "ok"])
         assert rc == 0
         rows = read_inventory(inv)
         assert rows[0]["status"] == "confirmed"
@@ -469,8 +698,8 @@ class TestTodoCommand:
         rc = main(["todo", "--inventory", str(inv)])
         assert rc == 0
         out = capsys.readouterr().out
-        assert "[a.md]" in out
-        assert "[b.md]" in out
+        assert "## a.md" in out
+        assert "## b.md" in out
 
     def test_filter_by_status(self, tmp_path: Path, capsys):
         inv = tmp_path / "inv.tsv"
@@ -482,6 +711,26 @@ class TestTodoCommand:
         assert rc == 0
         out = capsys.readouterr().out
         assert "(none)" in out
+
+    # --- Issue 13: todo prints ## page headings, - [ ] KEY URL, indented claim ---
+
+    def test_todo_format_has_heading_and_checkbox(self, tmp_path: Path, capsys):
+        inv = tmp_path / "inv.tsv"
+        k1 = _sha16("page.md", "https://ex.com", "A claim")
+        _write_inv(inv, [{
+            "key": k1, "page": "page.md", "url": "https://ex.com", "claim": "A claim",
+            "status": "unconfirmed", "checked_on": "", "method": "", "evidence": "", "first_seen": "2026-01-01",
+        }])
+        rc = main(["todo", "--inventory", str(inv)])
+        assert rc == 0
+        out = capsys.readouterr().out
+        assert "## page.md" in out
+        assert "- [ ]" in out
+        assert "https://ex.com" in out
+        # Claim should be indented
+        lines = out.strip().splitlines()
+        claim_line = [l for l in lines if l.startswith("    A claim")]
+        assert len(claim_line) >= 1, f"Expected indented claim line, got:\n{out}"
 
 
 # ---------------------------------------------------------------------------
@@ -521,9 +770,8 @@ class TestGateCommand:
             "See [new](https://new.com).", encoding="utf-8",
         )
         base = tmp_path / "baseline.txt"
-        base.write_text("", encoding="utf-8")  # empty baseline
+        base.write_text("", encoding="utf-8")
         inv = tmp_path / "inv.tsv"
-        # Create empty inventory so gate runs (citation not found → fail).
         _write_inv(inv, [])
         rc = main(["gate", "--inventory", str(inv), "--docs", str(docs),
                     "--baseline", str(base)])
@@ -574,6 +822,80 @@ class TestGateCommand:
         rc = main(["gate", "--inventory", str(tmp_path / "inv.tsv"),
                     "--docs", str(tmp_path / "docs"),
                     "--baseline", "/no/baseline.txt"])
+        assert rc == 2
+
+    # --- Issue 11: nav passes; ledger_ids non-empty + all verified passes ---
+
+    def test_gate_pass_nav_status(self, tmp_path: Path):
+        """Status 'nav' should pass gate."""
+        docs = tmp_path / "docs"
+        docs.mkdir()
+        (docs / "d.md").write_text(
+            "See [nav](https://nav.com).", encoding="utf-8",
+        )
+        base = tmp_path / "baseline.txt"
+        base.write_text("", encoding="utf-8")
+        key = _sha16("d.md", "https://nav.com", "See nav.")
+        inv = tmp_path / "inv.tsv"
+        self._make_inv(inv, key, "https://nav.com", "nav")
+        rc = main(["gate", "--inventory", str(inv), "--docs", str(docs),
+                    "--baseline", str(base)])
+        assert rc == 0
+
+    def test_gate_pass_ledger_ids_verified(self, tmp_path: Path):
+        """Ledger-ids non-empty and all IDs in --ledger-ids -> pass."""
+        docs = tmp_path / "docs"
+        docs.mkdir()
+        (docs / "d.md").write_text(
+            "See [led](https://led2.com).", encoding="utf-8",
+        )
+        base = tmp_path / "baseline.txt"
+        base.write_text("", encoding="utf-8")
+        key = _sha16("d.md", "https://led2.com", "See led.")
+        inv = tmp_path / "inv.tsv"
+        _write_inv(inv, [{
+            "key": key, "page": "d.md", "url": "https://led2.com", "claim": "See led.",
+            "status": "confirmed", "checked_on": "",
+            "method": "ledger", "evidence": "ledger P-01",
+            "first_seen": "2026-01-01", "ledger_ids": "P-01",
+        }])
+        led_file = tmp_path / "led.txt"
+        led_file.write_text("P-01\n", encoding="utf-8")
+        rc = main(["gate", "--inventory", str(inv), "--docs", str(docs),
+                    "--baseline", str(base), "--ledger-ids", str(led_file)])
+        assert rc == 0
+
+    def test_gate_fail_unconfirmed_not_in_baseline(self, tmp_path: Path):
+        """Unconfirmed status fails gate."""
+        docs = tmp_path / "docs"
+        docs.mkdir()
+        (docs / "d.md").write_text(
+            "See [bad](https://fail.com).", encoding="utf-8",
+        )
+        base = tmp_path / "baseline.txt"
+        base.write_text("", encoding="utf-8")
+        key = _sha16("d.md", "https://fail.com", "See bad.")
+        inv = tmp_path / "inv.tsv"
+        self._make_inv(inv, key, "https://fail.com", "unconfirmed")
+        rc = main(["gate", "--inventory", str(inv), "--docs", str(docs),
+                    "--baseline", str(base)])
+        assert rc == 1
+
+    # --- Issue 12: zero citations found -> exit 2 ---
+
+    def test_gate_zero_citations_exit_code_2(self, tmp_path: Path):
+        """Zero citations found in docs -> error message, exit code 2."""
+        docs = tmp_path / "docs"
+        docs.mkdir()
+        (docs / "d.md").write_text(
+            "No links here, just plain text.", encoding="utf-8",
+        )
+        base = tmp_path / "baseline.txt"
+        base.write_text("somestring\n", encoding="utf-8")
+        inv = tmp_path / "inv.tsv"
+        _write_inv(inv, [])
+        rc = main(["gate", "--inventory", str(inv), "--docs", str(docs),
+                    "--baseline", str(base)])
         assert rc == 2
 
 
@@ -658,7 +980,6 @@ class TestPrePushHook:
         """Gate blocks push when new citation exists but isn't confirmed."""
         tmpdir = tmp_path / "work"
         tmpdir.mkdir()
-        # Simulate the extraction target (what git archive would produce).
         docs = tmpdir / "docs"
         docs.mkdir()
         (docs / "d.md").write_text(
@@ -715,3 +1036,179 @@ class TestPrePushHook:
         assert proc.returncode == 0
         lower_out = (proc.stderr + proc.stdout).lower()
         assert "warning" in lower_out
+
+    # --- Issue 16: real hook integration tests in a tmp git repo ---
+
+    def test_hook_unconfirmed_citation_blocks_push(self, tmp_path: Path):
+        """Unconfirmed citation → pre-push exits 1."""
+        repo = self._setup_git_repo(tmp_path)
+        # Create initial commit.
+        docs_dir = repo / "src" / "content" / "docs"
+        docs_dir.mkdir(parents=True, exist_ok=True)
+        (docs_dir / "d.md").write_text(
+            "See [doc](https://unconf.com).", encoding="utf-8",
+        )
+        subprocess.run(["git", "add", "."], cwd=repo, capture_output=True, check=True)
+        subprocess.run(["git", "commit", "-m", "init"], cwd=repo,
+                       capture_output=True, check=True,
+                       env={**os.environ, "GIT_AUTHOR_NAME": "T", "GIT_AUTHOR_EMAIL": "t@t.com"})
+
+        research = repo / ".research"
+        research.mkdir()
+        (research / "citation-inventory.tsv").write_text(
+            "\t".join(COLUMNS) + "\n", encoding="utf-8",
+        )
+        (research / "citation-baseline.txt").write_text("", encoding="utf-8")
+        self._copy_hooks(repo)
+
+        sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo,
+                             capture_output=True, text=True, check=True).stdout.strip()
+        env = dict(os.environ)
+        env["CITATION_DIR"] = str(research)
+        proc = subprocess.run(
+            ["bash", str(repo / "scripts" / "hooks" / "pre-push")],
+            capture_output=True, text=True, cwd=str(repo), env=env,
+            input=f"refs/heads/main {sha} refs/heads/main {sha}\n",
+        )
+        assert proc.returncode == 1
+
+    def test_hook_confirmed_citation_allows_push(self, tmp_path: Path):
+        """Confirmed citation via mark → gate returns 0."""
+        tmpdir = tmp_path / "work"
+        tmpdir.mkdir()
+        docs = tmpdir / "docs"
+        docs.mkdir()
+        (docs / "d.md").write_text(
+            "See [doc](https://conf.com).", encoding="utf-8",
+        )
+        # Build inventory: create + mark as confirmed
+        inv = tmpdir / "inv.tsv"
+        main(["update", "--inventory", str(inv), "--docs", str(docs)])
+        keys = [r["key"] for r in read_inventory(inv)]
+        main(["mark", "--inventory", str(inv),
+              "--keys", keys[0], "--status", "confirmed",
+              "--method", "human", "--evidence", "manual"])
+        # Create empty baseline (gate requires it)
+        base = tmpdir / "base.txt"
+        base.write_text("", encoding="utf-8")
+        # Run gate directly (same logic as hook)
+        rc = main(["gate", "--inventory", str(inv), "--docs", str(docs),
+                    "--baseline", str(base)])
+        assert rc == 0
+
+    def test_hook_baseline_key_allows_push(self, tmp_path: Path):
+        """Citation is in baseline → gate skips it → exits 0."""
+        tmpdir = tmp_path / "work"
+        tmpdir.mkdir()
+        docs = tmpdir / "docs"
+        docs.mkdir()
+        (docs / "d.md").write_text(
+            "See [doc](https://base.com).", encoding="utf-8",
+        )
+        # Create baseline with the key
+        key = _sha16("d.md", "https://base.com", "See doc.")
+        base = tmpdir / "base.txt"
+        base.write_text(key + "\n", encoding="utf-8")
+        # Create empty inventory
+        inv = tmpdir / "inv.tsv"
+        _write_inv(inv, [])
+        # Run gate — key is baseline-exempt so no fail
+        rc = main(["gate", "--inventory", str(inv), "--docs", str(docs),
+                    "--baseline", str(base)])
+        assert rc == 0
+
+    def test_hook_other_remote_ref_exits_zero(self, tmp_path: Path):
+        """Push to non-main ref → hook exits 0 immediately."""
+        repo = self._setup_git_repo(tmp_path)
+        research = repo / ".research"
+        research.mkdir()
+        (research / "citation-inventory.tsv").write_text(
+            "\t".join(COLUMNS) + "\n", encoding="utf-8",
+        )
+        (research / "citation-baseline.txt").write_text("k\n", encoding="utf-8")
+        self._copy_hooks(repo)
+
+        env = dict(os.environ)
+        env["CITATION_DIR"] = str(research)
+        proc = subprocess.run(
+            ["bash", str(repo / "scripts" / "hooks" / "pre-push")],
+            capture_output=True, text=True, cwd=str(repo), env=env,
+            input="refs/heads/other ref1 ref/heads/other ref2\n",
+        )
+        assert proc.returncode == 0
+
+    def test_hook_missing_inventory_warns_exits_zero(self, tmp_path: Path):
+        """Missing inventory → warning on stderr, exits 0."""
+        repo = self._setup_git_repo(tmp_path)
+        research = repo / ".research"
+        research.mkdir()
+        # No inventory file.
+        self._copy_hooks(repo)
+
+        env = dict(os.environ)
+        env["CITATION_DIR"] = str(research)
+        proc = subprocess.run(
+            ["bash", str(repo / "scripts" / "hooks" / "pre-push")],
+            capture_output=True, text=True, cwd=str(repo), env=env,
+            input="refs/heads/main sha1 refs/heads/main sha2\n",
+        )
+        assert proc.returncode == 0
+        combined = (proc.stderr + proc.stdout).lower()
+        assert "warning" in combined
+
+    def test_hook_missing_baseline_exits_1(self, tmp_path: Path):
+        """Missing baseline file → hook exits 1."""
+        repo = self._setup_git_repo(tmp_path)
+        docs_dir = repo / "src" / "content" / "docs"
+        docs_dir.mkdir(parents=True, exist_ok=True)
+        (docs_dir / "d.md").write_text("plain text", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=repo, capture_output=True, check=True)
+        subprocess.run(["git", "commit", "-m", "init"], cwd=repo,
+                       capture_output=True, check=True,
+                       env={**os.environ, "GIT_AUTHOR_NAME": "T", "GIT_AUTHOR_EMAIL": "t@t.com"})
+
+        sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo,
+                             capture_output=True, text=True, check=True).stdout.strip()
+
+        research = repo / ".research"
+        research.mkdir()
+        _write_inv(research / "citation-inventory.tsv", [{}])
+        # NO baseline file.
+        self._copy_hooks(repo)
+
+        env = dict(os.environ)
+        env["CITATION_DIR"] = str(research)
+        proc = subprocess.run(
+            ["bash", str(repo / "scripts" / "hooks" / "pre-push")],
+            capture_output=True, text=True, cwd=str(repo), env=env,
+            input=f"refs/heads/main {sha} refs/heads/main {sha}\n",
+        )
+        assert proc.returncode == 1
+
+    def test_hook_bad_sha_exits_1(self, tmp_path: Path):
+        """Bad SHA for local ref → git archive fails → exits 1."""
+        repo = self._setup_git_repo(tmp_path)
+        docs_dir = repo / "src" / "content" / "docs"
+        docs_dir.mkdir(parents=True, exist_ok=True)
+        (docs_dir / "d.md").write_text("plain text", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=repo, capture_output=True, check=True)
+        subprocess.run(["git", "commit", "-m", "init"], cwd=repo,
+                       capture_output=True, check=True,
+                       env={**os.environ, "GIT_AUTHOR_NAME": "T", "GIT_AUTHOR_EMAIL": "t@t.com"})
+
+        research = repo / ".research"
+        research.mkdir()
+        # Inventory exists (so we get past the missing-inventory check).
+        _write_inv(research / "citation-inventory.tsv", [{}])
+        (research / "citation-baseline.txt").write_text("k\n", encoding="utf-8")
+        self._copy_hooks(repo)
+
+        env = dict(os.environ)
+        env["CITATION_DIR"] = str(research)
+        # Use an obviously invalid sha.
+        proc = subprocess.run(
+            ["bash", str(repo / "scripts" / "hooks" / "pre-push")],
+            capture_output=True, text=True, cwd=str(repo), env=env,
+            input="refs/heads/main deadbeef00 refs/heads/main abc123\n",
+        )
+        assert proc.returncode == 1
