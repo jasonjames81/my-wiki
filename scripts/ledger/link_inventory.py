@@ -222,7 +222,7 @@ def cmd_update(args: argparse.Namespace) -> int:
 
         row = by_url[url]
         row["pages"] = pages
-        if row.get("status") == "human_ok":
+        if row.get("status") == "human_ok" or (row.get("status") == "dead" and row.get("method") == "human"):
             continue
         status = row.get("status", "")
         should_check = False
