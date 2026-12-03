@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Pre-push hook: checks citation inventory gate before allowing pushes to main.
+
+# ---------------------------------------------------------------------------
+# Configuration
+# ---------------------------------------------------------------------------
+CITATION_DIR="${CITATION_DIR:-$(git rev-parse --show-toplevel)/.research}"
+PYTHON="${PYTHON:-$HOME/projects/venv/bin/python}"
+
+INVENTORY_FILE="$CITATION_DIR/citation-inventory.tsv"
+BASELINE_FILE="$CITATION_DIR/citation-baseline.txt"
+LEDGER_IDS_FILE="$CITATION_DIR/ledger-ids.txt"
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+
+# ---------------------------------------------------------------------------
+# Read pushed refs from stdin
+# ---------------------------------------------------------------------------
+pushed_main=false
+while IFS=' ' read -r local_ref local_sha remote_ref remote_sha; do
+    # skip empty lines / comments
+    [[ -z "$local_ref" || "$local_ref" == \#* ]] && continue
+    if [[ "$local_ref" == "refs/heads/main" ]]; then
+        pushed_main=true
+    fi
+done
+
+# Non-main push → allow immediately
+if ! $pushed_main; then
+    exit 0
+fi
+
+# ---------------------------------------------------------------------------
+# Check inventory presence
+# ---------------------------------------------------------------------------
+if [[ ! -f "$INVENTORY_FILE" ]]; then
+    echo "WARNING: citation-inventory.tsv not found in $CITATION_DIR" >&2
+    exit 0
+fi
+
+# ---------------------------------------------------------------------------
+# Extract docs from the pushed commit into a temporary directory
+# ---------------------------------------------------------------------------
+TMPDIR="$(mktemp -d)"
+trap 'rm -rf "$TMPDIR"' EXIT
+
+cd "$REPO_ROOT"
+git archive "$local_sha" src/content/docs 2>/dev/null | tar -x -C "$TMPDIR" || true
+
+# ---------------------------------------------------------------------------
+# Run the gate check (do NOT use set -e so we can inspect exit code)
+# ---------------------------------------------------------------------------
+GATE_ARGS=(
+    -B
+    -m scripts.ledger.citation_inventory
+    gate
+    --inventory "$INVENTORY_FILE"
+    --docs "$TMPDIR"
+    --baseline "$BASELINE_FILE"
+)
+
+if [[ -f "$LEDGER_IDS_FILE" ]]; then
+    GATE_ARGS+=(--ledger-ids "$LEDGER_IDS_FILE")
+fi
+
+PYTHONPATH="$REPO_ROOT" "$PYTHON" "${GATE_ARGS[@]}" || {
+    echo "Push to main blocked: unconfirmed citations (above)." >&2
+    exit 1
+}
+
+exit 0
