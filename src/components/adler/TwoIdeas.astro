@@ -1,0 +1,36 @@
+---
+import Figure from './Figure.astro';
+const rows = [
+	{ q: 'What counts as efficient?',
+	  c: [['The older view', 'Jeremy Bentham, 1789', 'Add up everyone’s happiness. An extra pound means more to the poor, so sharing equally makes the total biggest.'],
+	      ['The textbook view', 'Vilfredo Pareto, early 1900s', 'Happiness can’t be compared between people. An outcome is efficient if nobody can gain without someone else losing.'],
+	      ['Adler’s objection', 'Chapters 1 to 8', 'Almost any split of wealth passes that test, and gains get measured by what people can afford to pay.']] },
+	{ q: 'What sets a wage?',
+	  c: [['The older view', 'Adam Smith, 1776; David Ricardo', 'Workers and owners produce together and bargain over the result. Owners can usually hold out longer.'],
+	      ['The textbook view', 'John Bates Clark, 1899', 'Competition pays each worker what that worker adds to output.'],
+	      ['Adler’s objection', 'Chapters 9 to 16', 'In shared work no one’s separate addition can be measured, so bargaining power decides.']] },
+];
+---
+<Figure title="The book in one picture: two questions, two replaced answers">
+	{rows.map((r) => (
+		<div class="ti-row">
+			<p class="ti-q">{r.q}</p>
+			<div class="ti-cells">
+				{r.c.map(([k, who, t], i) => (
+					<div class:list={['ti-cell', i === 2 && 'ti-obj']}>
+						<p class="ti-k">{k}</p><p class="ti-who">{who}</p><p>{t}</p>
+					</div>
+				))}
+			</div>
+		</div>
+	))}
+</Figure>
+<style>
+	.ti-row + .ti-row { margin-top: 16px; }
+	.ti-q { font-weight: 600; margin-bottom: 8px; }
+	.ti-cells { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
+	.ti-cell { background: var(--fig-tint); border-radius: 10px; padding: 12px; font-size: 0.9rem; }
+	.ti-obj { background: transparent; border: 2px solid var(--fig-a); }
+	.ti-k { font-weight: 600; }
+	.ti-who { color: var(--fig-ink-2); font-size: 0.8rem; margin-bottom: 6px !important; }
+</style>

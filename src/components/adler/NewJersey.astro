@@ -1,0 +1,26 @@
+---
+import Figure from './Figure.astro';
+const Y = (v: number) => 230 - (v - 19) * 40;
+const s = [{ n: 'New Jersey', d: 'minimum raised to $5.05', a: 20.4, b: 21.0, c: 'var(--fig-a)', dy: -14 }, { n: 'Pennsylvania', d: 'stayed at $4.25', a: 23.3, b: 21.2, c: 'var(--fig-b)', dy: -14 }];
+---
+<Figure title="New Jersey raised its minimum wage. Did its restaurants cut jobs?" note="Average full-time-equivalent workers per fast-food restaurant, February to March 1992 and November to December 1992. The scale starts at 19 so that the change is visible.">
+	<p class="nj-key"><span style="background:var(--fig-a)"></span>New Jersey, minimum raised from $4.25 to $5.05 <span style="background:var(--fig-b)"></span>Eastern Pennsylvania, stayed at $4.25</p>
+	<svg viewBox="0 0 640 265" role="img" aria-label="Workers per restaurant: New Jersey 20.4 before and 21.0 after; Pennsylvania 23.3 before and 21.2 after.">
+		{[19, 20, 21, 22, 23, 24].map((v) => <g><line x1="60" x2="600" y1={Y(v)} y2={Y(v)} stroke="var(--fig-line)" /><text x="48" y={Y(v) + 5} font-size="13" class="dim" text-anchor="end">{v}</text></g>)}
+		{s.map((l) => (
+			<g>
+				<line x1="150" x2="500" y1={Y(l.a)} y2={Y(l.b)} stroke={l.c} stroke-width="2.5" />
+				<circle cx="150" cy={Y(l.a)} r="6" fill={l.c} stroke="var(--fig-surface)" stroke-width="2" /><circle cx="500" cy={Y(l.b)} r="6" fill={l.c} stroke="var(--fig-surface)" stroke-width="2" />
+				<text x="138" y={Y(l.a) + 5} font-size="16" font-weight="600" text-anchor="end">{l.a.toFixed(1)}</text>
+			</g>
+		))}
+		<text x="512" y={Y(21.2) - 2} font-size="15" font-weight="600">21.2 Pa.</text>
+		<text x="512" y={Y(21.0) + 14} font-size="15" font-weight="600">21.0 N.J.</text>
+		<text x="150" y="256" font-size="14" class="dim" text-anchor="middle">Before</text><text x="500" y="256" font-size="14" class="dim" text-anchor="middle">After</text>
+	</svg>
+</Figure>
+<style>
+	.nj-key { font-size: 0.85rem; color: var(--fig-ink-2); }
+	.nj-key span { display: inline-block; width: 12px; height: 12px; border-radius: 50%; margin: 0 6px 0 0; vertical-align: -1px; }
+	.nj-key span + span, .nj-key span:nth-of-type(2) { margin-left: 14px; }
+</style>

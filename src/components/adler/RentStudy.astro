@@ -1,0 +1,26 @@
+---
+import Figure from './Figure.astro';
+const tiles = [
+	['Nearly 20%', 'more likely to stay at the same address', 'Tenants covered by the change'],
+	['15%', 'less rental housing offered', 'Landlords newly covered'],
+	['5.1%', 'higher rents', 'The whole city'],
+];
+---
+<Figure title="San Francisco extended rent control in 1994. Who gained and who paid?" note="The two totals cover 1994 to 2010 and are the researchers’ estimates.">
+	<div class="afig-panels">
+		{tiles.map(([n, t, who]) => <div class="rs-tile"><p class="rs-who">{who}</p><p class="rs-n">{n}</p><p>{t}</p></div>)}
+	</div>
+	<div class="rs-bal">
+		<div><div class="rs-bar" style="background:var(--fig-a)"></div><p><strong>$2.9 billion saved</strong><br />by tenants who had rent control</p></div>
+		<div><div class="rs-bar" style="background:var(--fig-b)"></div><p><strong>$2.9 billion paid</strong><br />in higher rents by tenants who came later</p></div>
+	</div>
+</Figure>
+<style>
+	.rs-tile { background: var(--fig-tint); border-radius: 10px; padding: 12px; }
+	.rs-who { color: var(--fig-ink-2); font-size: 0.82rem; }
+	.rs-n { font-size: 1.7rem; font-weight: 600; line-height: 1.2; }
+	.rs-bal { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; margin-top: 16px; font-size: 0.9rem; }
+	.rs-bar { height: 20px; margin-bottom: 6px; }
+	.rs-bal > div:first-child .rs-bar { border-radius: 4px 0 0 4px; } .rs-bal > div:last-child .rs-bar { border-radius: 0 4px 4px 0; }
+	.rs-bal p { padding-right: 8px; }
+</style>

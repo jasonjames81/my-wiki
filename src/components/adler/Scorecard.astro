@@ -1,0 +1,28 @@
+---
+import Figure from './Figure.astro';
+const rows = [
+	[1, 'Holds up', '“Efficient” does not mean fair', 'True by definition, and widely taught. The definition says nothing about who starts with what.'],
+	[1, 'Holds up', 'Employers have power over wages', 'Now a mainstream research area. The size of the effect is disputed.'],
+	[1, 'Holds up', 'A modest minimum wage need not cost jobs', 'Supported by a study of 138 state increases, with signs of losses in industries that compete with imports.'],
+	[0.5, 'Partly', 'Inequality can shrink what gets produced', 'The logic works for a seller with market power. The book offers examples, not a measurement.'],
+	[0.5, 'Partly', 'Executive pay reflects power, not performance', 'Plausible, but the book’s own chart shows pay moving with share prices.'],
+	[0.5, 'Partly', 'Rent control protects the poor', 'It protects tenants who have it. In San Francisco, later tenants paid about as much as those tenants saved.'],
+	[0, 'Weak', 'Economics is a tool of the rich', 'The same tools have been used to argue for high taxes on top incomes.'],
+];
+---
+<Figure title="Scorecard: how the main claims look now" note="These ratings are this page’s judgment, based on the sources cited in the text.">
+	<div role="list">
+		{rows.map(([i, v, c, w]) => (
+			<div class="sc-row" role="listitem">
+				<p class="sc-v"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill={i === 1 ? 'var(--fig-a)' : 'none'} stroke="var(--fig-a)" stroke-width="2" />{i === 0.5 && <path d="M8 2 A6 6 0 0 0 8 14 Z" fill="var(--fig-a)" />}</svg>{v}</p>
+				<div><p class="sc-c">{c}</p><p class="sc-w">{w}</p></div>
+			</div>
+		))}
+	</div>
+</Figure>
+<style>
+	.sc-row { display: grid; grid-template-columns: 96px 1fr; gap: 12px; padding: 10px 0; border-top: 1px solid var(--fig-line); }
+	.sc-row:first-child { border-top: 0; padding-top: 0; }
+	.sc-v { font-weight: 600; font-size: 0.9rem; } .sc-v svg { display: inline-block; width: 15px; height: 15px; margin-right: 6px; vertical-align: -2px; }
+	.sc-c { font-weight: 600; } .sc-w { color: var(--fig-ink-2); font-size: 0.9rem; }
+</style>

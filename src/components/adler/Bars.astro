@@ -1,0 +1,33 @@
+---
+// Horizontal bars with the value at the tip. Rows marked `hi` take the accent color when any row is marked.
+import Figure from './Figure.astro';
+interface Row { label: string; value: number; show: string; hi?: boolean; alt?: boolean }
+interface Props { title: string; note?: string; rows: Row[] }
+const { title, note, rows } = Astro.props;
+const max = Math.max(...rows.map((r) => r.value)), min = Math.min(0, ...rows.map((r) => r.value));
+const span = (max - min) * 1.16, zero = (-min / span) * 100, any = rows.some((r) => r.hi || r.alt);
+---
+<Figure title={title} note={note}>
+	<div class="ba" role="list">
+		{rows.map((r) => {
+			const w = (Math.abs(r.value) / span) * 100, left = r.value < 0 ? zero - w : zero;
+			return (
+				<div class="ba-row" role="listitem" title={`${r.label}: ${r.show}`}>
+					<span class="ba-l">{r.label}</span>
+					<span class="ba-track">
+						<span class:list={['ba-bar', r.value < 0 && 'neg']} style={`left:${left}%;width:${w}%;background:${r.alt ? 'var(--fig-b)' : !any || r.hi ? 'var(--fig-a)' : 'var(--fig-off)'}`} />
+						<span class="ba-v" style={`left:calc(${zero + (r.value < 0 ? 0 : w)}% + 6px)`}>{r.show}</span>
+					</span>
+				</div>
+			);
+		})}
+	</div>
+</Figure>
+<style>
+	.ba-row { display: grid; grid-template-columns: minmax(88px, 25%) 1fr; gap: 10px; align-items: center; min-height: 28px; }
+	.ba-l { font-size: 0.9rem; line-height: 1.2; }
+	.ba-track { position: relative; height: 18px; }
+	.ba-bar { position: absolute; top: 0; height: 18px; border-radius: 0 4px 4px 0; }
+	.ba-bar.neg { border-radius: 4px 0 0 4px; }
+	.ba-v { position: absolute; top: 0; line-height: 18px; font-size: 0.88rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+</style>

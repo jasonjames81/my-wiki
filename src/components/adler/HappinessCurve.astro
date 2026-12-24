@@ -1,0 +1,28 @@
+---
+import Figure from './Figure.astro';
+// Illustrative curve only: happiness = sqrt(money).
+const X = (m: number) => 50 + m * 52, Y = (u: number) => 290 - u * 80;
+const pts = Array.from({ length: 101 }, (_, i) => (i / 10) ** 2 / 10).map((m) => `${X(m).toFixed(1)},${Y(Math.sqrt(m)).toFixed(1)}`).join(' ');
+const steps = [{ a: 1, b: 2, c: 'var(--fig-a)' }, { a: 8, b: 9, c: 'var(--fig-b)' }];
+---
+<Figure title="Bentham’s argument: the same money is worth more to someone who has less" note="An illustration, with a made-up curve. Bentham’s reasoning needs only the shape: rising, and flattening as money grows.">
+	<svg viewBox="0 0 640 330" role="img" aria-label="A curve of happiness against money that rises steeply, then flattens. Moving the same sum from a rich person to a poor one costs the rich person little happiness and gives the poor person more.">
+		<line x1="50" y1="290" x2="580" y2="290" stroke="var(--fig-axis)" />
+		<line x1="50" y1="30" x2="50" y2="290" stroke="var(--fig-axis)" />
+		{steps.map((s) => (
+			<g>
+				<polygon points={`${X(s.a)},${Y(Math.sqrt(s.a))} ${X(s.b)},${Y(Math.sqrt(s.a))} ${X(s.b)},${Y(Math.sqrt(s.b))}`} fill={s.c} opacity="0.12" />
+				<line x1={X(s.a)} x2={X(s.b)} y1={Y(Math.sqrt(s.a))} y2={Y(Math.sqrt(s.a))} stroke="var(--fig-ink-2)" stroke-width="1.5" />
+				<line x1={X(s.b)} x2={X(s.b)} y1={Y(Math.sqrt(s.a))} y2={Y(Math.sqrt(s.b))} stroke={s.c} stroke-width="6" />
+			</g>
+		))}
+		<polyline points={pts} fill="none" stroke="var(--fig-ink)" stroke-width="2" stroke-linejoin="round" />
+		<text x={X(2) + 12} y={Y(1.12)} font-size="15" font-weight="600">The poorer person gains this much</text>
+		<text x={X(2) + 12} y={Y(1.12) + 19} font-size="14" class="dim">from one more unit of money</text>
+		<line x1={X(8.5)} x2={X(8.5)} y1={Y(2.8)} y2={Y(1.7) - 18} stroke="var(--fig-axis)" />
+		<text x={X(9) + 6} y={Y(1.7)} font-size="15" font-weight="600" text-anchor="end">The richer person loses only this much</text>
+		<text x={X(9) + 6} y={Y(1.7) + 19} font-size="14" class="dim" text-anchor="end">by giving that unit up</text>
+		<text x="315" y="318" font-size="14" class="dim" text-anchor="middle">Money a person has →</text>
+		<text x="28" y="160" font-size="14" class="dim" text-anchor="middle" transform="rotate(-90 28 160)">Happiness →</text>
+	</svg>
+</Figure>

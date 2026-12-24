@@ -1,0 +1,41 @@
+---
+import Figure from './Figure.astro';
+// One seller, nine shoppers, one box each, cost $1.50 (normal profit included). The seller picks the single price with the highest profit.
+const COST = 150;
+const set = (top: number, step: number) => Array.from({ length: 9 }, (_, i) => top - i * step);
+const best = (p: number[]) => p.map((q) => ({ q, n: p.filter((x) => x >= q).length })).reduce((m, r) => ((r.q - COST) * r.n > (m.q - COST) * m.n ? r : m));
+const panels = [
+	{ t: 'Unequal shoppers', s: 'Book, table 7.2', p: set(500, 50) },
+	{ t: 'More equal shoppers', s: 'Book, table 7.3', p: set(280, 10) },
+	{ t: 'More equal, same average', s: 'This page’s own check', p: set(340, 10) },
+].map((x) => ({ ...x, ...best(x.p) }));
+const usd = (c: number) => `$${(c / 100).toFixed(2)}`;
+const Y = (c: number) => 170 - c * 0.29;
+---
+<Figure title="One seller of cereal: how many of nine shoppers get a box?" note="Each bar is the most one shopper would pay. The dashed line is the price that earns the seller the most, given a cost of $1.50 a box. Blue shoppers buy; gray ones go without.">
+	<div class="afig-panels">
+		{panels.map((x) => (
+			<div>
+				<p class="ce-n">{x.n} of 9</p>
+				<p class="ce-t">{x.t}</p><p class="ce-s">{x.s}</p>
+				<svg viewBox="0 0 220 180" role="img" aria-label={`${x.t}: the seller charges ${usd(x.q)} and ${x.n} of 9 shoppers buy.`}>
+					{x.p.map((c, i) => (
+						<path d={`M${10 + i * 22.5} 170 V${Y(c) + 4} q0 -4 4 -4 h12 q4 0 4 4 V170 Z`} fill={c >= x.q ? 'var(--fig-a)' : 'var(--fig-off)'}><title>{`Would pay up to ${usd(c)}: ${c >= x.q ? 'buys' : 'goes without'}`}</title></path>
+					))}
+					<line x1="6" x2="214" y1="170" y2="170" stroke="var(--fig-axis)" />
+					<line x1="6" x2="214" y1={Y(x.q)} y2={Y(x.q)} stroke="var(--fig-ink-2)" stroke-width="1.5" stroke-dasharray="6 4" />
+					<text x="214" y={Y(Math.max(x.q, x.p[5])) - 7} font-size="14" font-weight="600" text-anchor="end">Price {usd(x.q)}</text>
+				</svg>
+			</div>
+		))}
+	</div>
+	<table slot="data">
+		<thead><tr><th>Case</th><th>What the nine shoppers would pay</th><th>Average</th><th>Price</th><th>Boxes sold</th><th>Profit above normal</th></tr></thead>
+		<tbody>{panels.map((x) => <tr><td>{x.t}</td><td>{usd(x.p[0])} down to {usd(x.p[8])}</td><td>{usd(x.p.reduce((a, b) => a + b) / 9)}</td><td>{usd(x.q)}</td><td>{x.n}</td><td>{usd((x.q - COST) * x.n)}</td></tr>)}</tbody>
+	</table>
+</Figure>
+<style>
+	.ce-n { font-size: 1.7rem; font-weight: 600; line-height: 1.1; }
+	.ce-t { font-weight: 600; margin-top: 4px !important; }
+	.ce-s { color: var(--fig-ink-2); font-size: 0.82rem; }
+</style>

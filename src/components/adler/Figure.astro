@@ -1,0 +1,39 @@
+---
+// Shared frame for the figures on the Adler book page: title, drawing, optional data table, note.
+interface Props { title: string; note?: string; }
+const { title, note } = Astro.props;
+---
+<figure class="not-content afig">
+	<figcaption class="afig-title">{title}</figcaption>
+	<slot />
+	{note && <p class="afig-note">{note}</p>}
+	{Astro.slots.has('data') && (
+		<details class="afig-data"><summary>Show the numbers</summary><slot name="data" /></details>
+	)}
+</figure>
+<style is:global>
+	.afig {
+		--fig-surface: #ffffff; --fig-ink: #191919; --fig-ink-2: #5f6368; --fig-line: #e7e7e7; --fig-axis: #c2c2c2;
+		--fig-a: #257de0; --fig-b: #f47230; --fig-off: #d3d6da; --fig-tint: #f6f7f9;
+		background: var(--fig-surface); color: var(--fig-ink);
+		border: 1px solid var(--fig-line); border-radius: 10px;
+		padding: 16px; margin: 24px 0; font-size: 0.95rem; line-height: 1.45;
+	}
+	:root[data-theme='dark'] .afig {
+		--fig-surface: #17181c; --fig-ink: #efefef; --fig-ink-2: #a5a8ad; --fig-line: #303236; --fig-axis: #4a4d52;
+		--fig-a: #338ced; --fig-b: #e76624; --fig-off: #45484e; --fig-tint: #1f2126;
+	}
+	.afig p { margin: 0; }
+	.afig-title { font-weight: 600; font-size: 1.05rem; line-height: 1.3; margin-bottom: 12px; }
+	.afig .afig-note { color: var(--fig-ink-2); font-size: 0.85rem; margin-top: 12px; }
+	.afig svg { display: block; width: 100%; height: auto; }
+	.afig svg text { fill: var(--fig-ink); font-family: inherit; }
+	.afig svg text.dim { fill: var(--fig-ink-2); }
+	.afig-data { margin-top: 12px; font-size: 0.85rem; }
+	.afig-data summary { cursor: pointer; color: var(--fig-ink-2); }
+	.afig-data table { border-collapse: collapse; margin-top: 8px; font-variant-numeric: tabular-nums; display: block; overflow-x: auto; }
+	.afig-data th, .afig-data td { border-bottom: 1px solid var(--fig-line); padding: 4px 16px 4px 0; text-align: left; }
+	.afig { container-type: inline-size; }
+	.afig-panels { display: grid; gap: 16px; }
+	@container (min-width: 540px) { .afig-panels { grid-template-columns: repeat(3, 1fr); } }
+</style>

@@ -1,0 +1,37 @@
+---
+import Figure from './Figure.astro';
+const panels = [
+	{ t: 'Rent capped at $500', city: 'G', a: 'Family A lives elsewhere.', g: 'Family G has the apartment and pays $500 a month.' },
+	{ t: 'If the two could trade', city: 'A', a: 'Family A pays G $4,000 a month for the apartment.', g: 'Family G moves out with $3,500 a month left after the $500 rent.' },
+	{ t: 'If the cap is just removed', city: 'A', a: 'Family A pays the landlord the market rent.', g: 'Family G moves out and gets nothing.' },
+];
+const col = (f: string) => (f === 'A' ? 'var(--fig-a)' : 'var(--fig-b)');
+---
+<Figure title="Why the capped rent is called inefficient, and who loses when it goes" note="Family A would pay up to $6,000 a month, family G up to $1,500. The second panel is what earns the word “inefficient”: both could gain. The third panel is the policy usually proposed. Numbers from Adler, chapter 2.">
+	<div class="afig-panels">
+		{panels.map((p) => {
+			const out = p.city === 'A' ? 'G' : 'A';
+			return (
+				<div>
+					<p class="ap-t">{p.t}</p>
+					<svg viewBox="0 0 220 130" role="img" aria-label={`Family ${p.city} is in the city apartment, family ${out} is outside the city.`}>
+						<rect x="22" y="18" width="76" height="92" rx="4" fill="var(--fig-tint)" stroke="var(--fig-axis)" />
+						{[0, 1].map((r) => [0, 1, 2].map((c) => <rect x={32 + c * 21} y={27 + r * 17} width="12" height="10" rx="1" fill="var(--fig-off)" />))}
+						<path d="M142 74 L172 50 L202 74" fill="none" stroke="var(--fig-axis)" stroke-width="2" stroke-linejoin="round" />
+						<rect x="148" y="72" width="48" height="38" fill="var(--fig-tint)" stroke="var(--fig-axis)" />
+						<line x1="8" x2="212" y1="110" y2="110" stroke="var(--fig-axis)" />
+						<circle cx="60" cy="86" r="16" fill={col(p.city)} /><text x="60" y="92" font-size="17" font-weight="700" text-anchor="middle" style="fill:#0b0b0b">{p.city}</text>
+						<circle cx="172" cy="90" r="16" fill={col(out)} /><text x="172" y="96" font-size="17" font-weight="700" text-anchor="middle" style="fill:#0b0b0b">{out}</text>
+						<text x="60" y="126" font-size="11" class="dim" text-anchor="middle">City</text>
+						<text x="172" y="126" font-size="11" class="dim" text-anchor="middle">Outside the city</text>
+					</svg>
+					<p class="ap-l">{p.a}</p><p class="ap-l">{p.g}</p>
+				</div>
+			);
+		})}
+	</div>
+</Figure>
+<style>
+	.ap-t { font-weight: 600; margin-bottom: 4px !important; }
+	.ap-l { font-size: 0.88rem; margin-top: 6px !important; }
+</style>

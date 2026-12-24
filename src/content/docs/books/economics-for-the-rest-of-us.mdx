@@ -1,0 +1,148 @@
+---
+title: "Economics for the Rest of Us: summary and critique"
+description: "Moshe Adler argues that two ideas at the center of economics, efficiency and the theory of wages, protect inequality. An illustrated summary, and how the argument holds up."
+sidebar:
+  label: Economics for the Rest of Us
+  order: 1
+---
+
+import TwoIdeas from '../../../components/adler/TwoIdeas.astro';
+import HappinessCurve from '../../../components/adler/HappinessCurve.astro';
+import Apartment from '../../../components/adler/Apartment.astro';
+import Cereal from '../../../components/adler/Cereal.astro';
+import Bars from '../../../components/adler/Bars.astro';
+import NewJersey from '../../../components/adler/NewJersey.astro';
+import RentStudy from '../../../components/adler/RentStudy.astro';
+import Scorecard from '../../../components/adler/Scorecard.astro';
+
+Moshe Adler's [*Economics for the Rest of Us: Debunking the Science That Makes Life Dismal*](https://thenewpress.org/books/economics-for-the-rest-of-us/) (The New Press, 2010) is a short, combative book about two ideas taught in most introductory economics courses. The first is what economists mean by "efficient." The second is the claim that competitive markets pay people what their work adds. Adler, an economist, argues that both ideas replaced older and better ones, and that both make inequality look natural.
+
+**The verdict in brief.** The book is strongest where it shows that "efficient" is a narrow technical word that leaves out who gets what, and its view that employers hold power over wages has gained ground since 2010. It is weakest on rent control, where later evidence shows costs that the book passes over, and in its picture of economics as a tool of the rich.
+
+<TwoIdeas />
+
+## Part one: what "efficient" means
+
+### From Bentham to Pareto
+
+Adler begins in the 1790s, when the French Revolution raised the question of whom a government should serve. Jeremy Bentham's answer was to add up everyone's happiness and make the total as large as possible. He also observed that an extra pound means more to a poor person than to a rich one. Together these imply that moving money from rich to poor raises the total, and that the total is highest when shares are equal.
+
+<HappinessCurve />
+
+A century later Vilfredo Pareto rejected the whole exercise, since nobody can measure one person's happiness against another's. In a passage Adler quotes, Pareto imagines a society made up of a wolf, which is happy when it eats the sheep, and a sheep, which is happy when it isn't eaten: "How is this collectivity to be made happy?" His replacement avoids the comparison. An outcome is efficient if nobody can be made better off without making somebody else worse off. By that standard a society where one person owns nearly everything can be efficient, because feeding the hungry would cost the owner something.
+
+### The apartment example
+
+Adler's main example is rent control. A richer family would pay up to $6,000 a month for a city apartment, while a poorer family that would pay at most $1,500 lives there for a capped $500. Economists call this inefficient because the two could strike a deal that leaves both better off. When the cap is simply removed, though, no deal takes place. The richer family moves in, and the poorer family leaves with nothing.
+
+<Apartment />
+
+In the 1930s Nicholas Kaldor and John Hicks proposed tests for such cases, which ask whether the winners gain enough that they *could* compensate the losers. Whether they actually do is left to politics. Adler sees this as the root flaw in cost-benefit analysis: benefits are measured by willingness to pay, and willingness to pay depends on what people have.
+
+### When inequality shrinks the pie
+
+The usual defense of inequality is that a larger pie matters more than equal slices. Adler's reply is that unequal slices can make the pie smaller. A company that is the only seller of a product will ignore poorer customers if richer ones will pay enough, even when the poorer ones could cover the cost. He applies the same logic to AIDS drugs priced for rich countries, and to an airline that flew 48 passengers in planes built for about 220.
+
+<Cereal />
+
+The book's own comparison has a flaw. Its "more equal" shoppers are also poorer on average ($2.40 against $3.00), so two things change at once. The third panel repeats the exercise with the first panel's average of $3.00. All nine shoppers are then served, so in this example the point survives and becomes stronger. It remains an example, and other numbers would give other results.
+
+## Part two: what sets a wage
+
+### Shared work
+
+Adam Smith and David Ricardo saw wages as the result of bargaining. Workers and owners produce something together, then contend over how to divide it, and the owner can usually hold out longer. In 1899 John Bates Clark offered a different account, in which free competition gives each worker what that worker creates. Adler notes that Clark was open about the stakes. If workers came to believe that they were being robbed, Clark wrote, many would become revolutionists, and "all would have the right to do so."
+
+Adler's objection is that most work is done jointly. He retells a folktale in which a farmer, his family and their animals all pull at a giant turnip, which comes out of the ground only when a mouse joins in. The mouse made the difference, but so did everyone else in the line. If no one's separate contribution can be measured, he argues, pay has to be settled some other way, and what settles it is power.
+
+### The evidence he offers
+
+His first piece of evidence is pay at McDonald's, where crews do nearly the same job everywhere. The figures come from research by Orley Ashenfelter and Štěpán Jurajda, which measured wages in Big Macs per hour. A later paper from the project found that wages for the same work [differ by as much as 10 to 1](https://ideas.repec.org/p/nbr/nberwo/18006.html) between countries.
+
+<Bars
+	title="An hour's work at McDonald's, paid in Big Macs, August 2000"
+	note="Twelve of the 27 countries in Adler's table 11.1."
+	rows={[
+		{ label: 'Japan', value: 3.04, show: '3.04' },
+		{ label: 'France', value: 2.72, show: '2.72' },
+		{ label: 'Sweden', value: 2.6, show: '2.60' },
+		{ label: 'United States', value: 2.59, show: '2.59' },
+		{ label: 'Canada', value: 2.4, show: '2.40' },
+		{ label: 'Germany', value: 2.25, show: '2.25' },
+		{ label: 'United Kingdom', value: 2.11, show: '2.11' },
+		{ label: 'Singapore', value: 1.25, show: '1.25' },
+		{ label: 'South Korea', value: 0.7, show: '0.70' },
+		{ label: 'Brazil', value: 0.54, show: '0.54' },
+		{ label: 'China', value: 0.36, show: '0.36' },
+		{ label: 'India', value: 0.23, show: '0.23' },
+	]}
+/>
+
+His second is the minimum wage. If workers are paid exactly what they add, a higher minimum should cost jobs. In April 1992 New Jersey raised its minimum wage and neighboring Pennsylvania did not. [David Card and Alan Krueger](https://davidcard.berkeley.edu/papers/njmin-aer.pdf) surveyed 410 fast-food restaurants on both sides of the border and found no sign that the increase had reduced employment.
+
+<NewJersey />
+
+His third is executive pay. Scattered shareholders cannot bargain hard with a chief executive, so executives can largely set their own terms. The book closes with proposals for law: a maximum ratio between the highest and lowest pay in a company, a similar limit on the split between labor and shareholders, and a minimum wage tied to the median. Other chapters apply the same two arguments to taxes, school funding, eminent domain and the Great Depression.
+
+## Critique
+
+<Scorecard />
+
+### Rent control has costs the book leaves out
+
+Adler treats rent control mainly as a contest between a rich family and a poor one over a fixed number of apartments. The number is not fixed. When San Francisco extended rent control in 1994, covered tenants became [nearly 20% more likely to stay at their address](https://ideas.repec.org/p/nbr/nberwo/24181.html), which is the benefit Adler describes. But landlords newly covered by the law [cut the rental housing they offered by 15%](https://www.aeaweb.org/articles?id=10.1257/aer.20181289), by selling to owner-occupants and redeveloping their buildings.
+
+<RentStudy />
+
+The working-paper version of the study put the result at a [5.1% rise in rents across the city](https://ideas.repec.org/p/nbr/nberwo/24181.html). By the researchers' estimate, tenants with rent control saved about $2.9 billion by 2010, and [later tenants paid about the same amount](https://www.gsb.stanford.edu/insights/rent-controls-winners-losers) in higher rents. In a 2012 poll of leading economists, [2% agreed](https://kentclarkcenter.org/surveys/rent-control/) that such limits had improved the amount and quality of affordable housing in cities such as New York and San Francisco. None of this restores the claim that lifting the cap helps the family in the apartment. It means that the family still looking for one belongs in the picture too.
+
+### Economists did not all abandon Bentham
+
+The book presents modern economics as a discipline that expelled concern for distribution. A largely favorable review in the *Review of Political Economy* calls this [one-sided understanding a "serious limitation"](https://bdagostino.com/resources/Adler%20review.pdf), and points out that the measures Adler attacks have also been used in work that supports egalitarian policies. (The reviewer taught at Empire State College, whose foundation supported Adler's book.) Research on taxation is another counterexample. In 2011 Peter Diamond and Emmanuel Saez weighed a dollar to the richest far below a dollar to a typical family, much as Bentham would have, and used that reasoning to argue for [high and rising tax rates on very high earnings](https://eml.berkeley.edu/~saez/diamond-saezJEP11full.pdf).
+
+### The wage evidence supports a narrower claim
+
+The turnip shows that contributions can't be separated after the fact. Clark's theory asks for less than that: an employer needs to know only what changes when one worker is added or removed. Adler answers that this too is often impossible to observe, which is a fair challenge to the theory's precision. It does not show that productivity has no effect on pay.
+
+The McDonald's figures also allow a second reading. Ashenfelter describes a wage measured this way as an indicator [of living standards and also of the productivity of workers](https://ideas.repec.org/p/nbr/nberwo/18006.html). A summary of the paper attributes the gaps to [national economic organization](https://www.nber.org/digest/aug12/comparing-real-wages), and not to differences in skill. That fits Adler's view that identical workers are paid very differently. It leaves open how much of the gap comes from bargaining power and how much from what the surrounding economy can produce.
+
+### The minimum wage finding was fought over, and mostly held
+
+David Neumark and William Wascher re-examined the New Jersey case with payroll records and found [a 4.6% fall in employment](https://ideas.repec.org/p/nbr/nberwo/5224.html) relative to Pennsylvania. Card and Krueger answered with government payroll-tax data that showed [similar or slightly faster job growth in New Jersey](https://ideas.repec.org/p/nbr/nberwo/6386.html). A 2019 study of 138 state increases found that the number of low-wage jobs was [essentially unchanged over the following five years](https://econpapers.repec.org/RePEc:oup:qjecon:v:134:y:2019:i:3:p:1405-1454.), with some evidence of losses in sectors exposed to trade. Card shared the 2021 Nobel Prize in economics, and the prize committee's summary says the negative effects of raising the minimum wage are [small and significantly smaller than believed 30 years earlier](https://www.nobelprize.org/prizes/economic-sciences/2021/popular-information/).
+
+Here the book looks better than it did in 2010. The same Nobel summary offers one explanation close to Adler's own, that firms which [dominate their local labor market can keep wages low](https://www.nobelprize.org/prizes/economic-sciences/2021/popular-information/). In 2022 a U.S. Treasury review put the cost of employer power at [roughly 20% of wages](https://home.treasury.gov/system/files/136/State-of-Labor-Market-Competition-2022.pdf), a figure that [critics dispute](https://itif.org/publications/2022/05/02/monopolies-are-not-taking-fifth-your-wages/). The wiki covers this research under [Antitrust and Competition](/interventions/antitrust-and-competition/) and [Labor Power](/interventions/labor-power/).
+
+### The case on executive pay is overstated
+
+The book's leading example is Hank McKinnell of Pfizer, who was paid $65 million over five years while, by the book's figures, the share price fell 46%, and who then received an additional $180 million on leaving. The company's filing did total more than $180 million, but it [included $67 million of his own earlier pay](https://www.nbcnews.com/news/amp/wbna16318385) that he had chosen to defer. The package was still very large.
+
+The book's own chart raises a harder problem. Between 1990 and 2005 average chief executive pay rose far faster than profits or wages, but it rose about as much as the stock market. That is the pattern to expect if boards tie pay to share prices, whether or not the executive caused the rise.
+
+<Bars
+	title="Executive pay outran profits and wages, and moved with the stock market"
+	note="Cumulative change, 1990 to 2005. Read from Adler's figure 16.1, which draws on the Institute for Policy Studies and United for a Fair Economy."
+	rows={[
+		{ label: 'Average CEO pay', value: 298.2, show: '+298%', hi: true },
+		{ label: 'S&P 500 index', value: 260.8, show: '+261%', hi: true },
+		{ label: 'Corporate profits', value: 106.7, show: '+107%' },
+		{ label: 'Average worker pay', value: 4.3, show: '+4%' },
+		{ label: 'Minimum wage', value: -9.3, show: '−9%' },
+	]}
+/>
+
+The gap itself is not in doubt. The Economic Policy Institute, a labor-aligned research group, estimates that chief executives of the largest American firms were paid [about 21 times a typical worker's pay in 1965 and 325 times in 2025](https://www.scrippsnews.com/life/money/ceos-made-325-times-more-than-typical-workers-last-year-report-finds).
+
+### Factual slips
+
+Several details in the book are wrong and should not be repeated from it.
+
+- It says all eight Haymarket defendants were sentenced to death. Seven were, and [the eighth received 15 years in prison](https://www.encyclopedia.com/law/law-magazines/haymarket-trial-1886).
+- It dates the National Recovery Act to 1935. The law [passed in 1933](https://www.archives.gov/milestone-documents/national-industrial-recovery-act).
+- It places Black Tuesday on October 30, 1929. It was [October 29](https://www.federalreservehistory.org/essays/stock-market-crash-of-1929).
+- It dates President Clinton's order on cost-benefit analysis to 1994. He signed it [in September 1993](https://www.archives.gov/files/federal-register/executive-orders/pdf/12866.pdf).
+- It calls Larry Summers secretary of commerce. He was [secretary of the Treasury](https://home.treasury.gov/about/history/prior-secretaries).
+- It quotes the 1991 World Bank memo on toxic waste as Summers's own words. Lant Pritchett [says he wrote it](https://www.harvardmagazine.com/2001/05/toxic-memo-html) for Summers's signature, and that the leaked version had been altered.
+
+## Who should read it
+
+The book works well as a companion to an introductory course, because it asks a question such courses often pass over: efficient for whom? Readers who want a balanced account of rent control, taxation or executive pay will need other sources beside it. Its most useful habit is easy to borrow. When a policy is called bad for the economy, ask which people are being counted, and how heavily.
