@@ -41,6 +41,7 @@ export default defineConfig({
 					label: '5. Career Options',
 					items: [{ autogenerate: { directory: 'careers' } }],
 				},
+				{ label: 'Human Migrations Map', link: '/human-migrations/' },
 				{ label: 'About / Methodology', link: '/about/' },
 			],
 		}),
