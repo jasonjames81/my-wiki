@@ -45,6 +45,10 @@ export default defineConfig({
 					label: 'Book Summaries',
 					items: [{ autogenerate: { directory: 'books' } }],
 				},
+				{
+					label: 'Health',
+					items: [{ autogenerate: { directory: 'health' } }],
+				},
 				{ label: 'Human Migrations Map', link: '/human-migrations/' },
 				{ label: 'About / Methodology', link: '/about/' },
 			],
